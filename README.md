@@ -50,6 +50,43 @@ The first full `update` is roughly 600–900 requests. With the default 600/day 
 all workers) it finishes on the second day; run `watchsize update` again and it continues where
 it left off. To try one brand first: `watchsize update --brand omega --limit 20`.
 
+## After each update
+
+1. **Check how it went:** `watchsize status`. Per brand: references found, how many are men's,
+   pages fetched / pending / skipped / problems; coverage per attribute; how recent runs ended.
+   If a run hit the daily cap (`pending` > 0, outcome `daily_cap`), run `watchsize update` again
+   tomorrow; it continues where it stopped.
+2. **Look into problems** (`problems` > 0). `gone` = the page no longer exists; normal, the next
+   variant of that reference is used. `error` = a page didn't parse, usually because the site
+   changed its layout; the log names the URL. Fix the brand's parser in `src/watchsize/sources/`,
+   then `watchsize reparse` re-reads the cached pages without fetching anything.
+3. **Spot-check references you know:** `watchsize show 126300`, `watchsize show 210.30.42.20.01.001`.
+4. **Settle conflicts** (rare with one page per reference): `watchsize review --mode conflicts`.
+5. **Fill in what brands don't publish**, mostly Rolex thickness / lug-to-lug / lug width and
+   Tudor lug-to-lug: `watchsize review --attributes thickness_mm,lug_to_lug_mm,lug_width_mm`
+   walks through the men's references missing them. Values you enter (with an optional source
+   note) are manual values that later runs never overwrite. One-off: `watchsize set 124060
+   thickness_mm 12.7 --note "..."`.
+6. **Check the men's boundary:** references with no diameter can't be classified:
+   ```sql
+   SELECT brand, ref, title FROM watchsize.reference_spec WHERE is_mens IS NULL;
+   ```
+   To move the cutoff, change `mens_min_diameter_mm` in `watchsize.toml` and run `watchsize resolve`
+   (no re-fetch).
+7. **Use the data:** query `watchsize.mens_spec`, or `watchsize export --out mens.csv`.
+
+Ongoing: with the weekly job enabled (see *Scheduled updates*), each Sunday picks up newly
+released references in a few minutes. Then it's just an occasional `watchsize status`, and
+`watchsize review` when new references arrive without the dimensions a brand doesn't publish.
+
+### Where the numbers live
+
+`page_fetch` (every request, with the cached HTML) → `observation` (each value as one page
+printed it: parsed value plus the raw text) → `reference_attribute` (one resolved value per
+reference and attribute, its status, and your manual override) → views
+`reference_attribute_effective` (overrides applied), `reference_spec` (one row per reference)
+and **`mens_spec`** (men's only). Any number can be traced back to the page and text it came from.
+
 ## How it works
 
 * **Discovery** reads each brand's sitemap or catalog pages and records every product page
