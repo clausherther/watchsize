@@ -10,6 +10,7 @@ cache_dir = "data/raw"           # gzipped HTML of every page fetched
 log_dir = "logs"
 
 [fetch]
+headless = true                  # hidden browser, as in the chrono24-scraper prices app
 # user_agent = "..."             # optional override of the default User-Agent
 min_delay_s = 8                  # jittered delay between requests
 max_delay_s = 18

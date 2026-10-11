@@ -1,5 +1,6 @@
-"""Polite page fetching over plain HTTPS (httpx): one session with a cookie jar,
-ordinary browser-like Accept headers, HTTP/2. No browser involved.
+"""Polite page fetching with a headless Chromium (Playwright), the same approach as the
+chrono24-scraper prices app: launch a hidden browser, page.goto() each URL, read
+page.content(). No window is shown.
 
 Safety rails (none are optional):
   * jittered delay between every request, plus a longer break every N requests
@@ -185,41 +186,44 @@ class Fetcher:
 
 # ====================================================================== backends
 
-DEFAULT_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-                  "(KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/122.0.0.0 Safari/537.36"
+)
 
 
-class HttpFetcher(Fetcher):
-    """Plain HTTPS via httpx: one keep-alive session, cookies kept for the run."""
+class BrowserFetcher(Fetcher):
+    """Headless Chromium via Playwright; one browser and one tab for the whole run."""
 
     def _open(self) -> None:
-        import httpx
+        from playwright.sync_api import sync_playwright
 
-        headers = dict(DEFAULT_HEADERS)
-        if ua := self.cfg.fetch.get("user_agent"):
-            headers["User-Agent"] = ua
-        self._client = httpx.Client(
-            headers=headers,
-            http2=True,
-            follow_redirects=True,
-            timeout=httpx.Timeout(30.0, connect=15.0),
+        self._pw = sync_playwright().start()
+        kwargs = {"headless": bool(self.cfg.fetch.get("headless", True))}
+        if exe := self.cfg.fetch.get("executable_path"):   # optional: use a specific Chromium binary
+            kwargs["executable_path"] = exe
+        self._browser = self._pw.chromium.launch(**kwargs)
+        self._context = self._browser.new_context(
+            viewport={"width": 1920, "height": 1080},
+            user_agent=self.cfg.fetch.get("user_agent") or USER_AGENT,
+            locale="en-US",
         )
+        self._page = self._context.new_page()
 
     def _close(self) -> None:
-        if getattr(self, "_client", None):
-            self._client.close()
+        try:
+            if getattr(self, "_browser", None):
+                self._browser.close()
+        finally:
+            if getattr(self, "_pw", None):
+                self._pw.stop()
 
     def _request(self, url: str) -> tuple[int, str, str]:
-        headers = {}
-        if self._last:   # after the first page, behave like in-site navigation
-            headers["Referer"] = BASE + "/"
-        r = self._client.get(url, headers=headers)
-        return r.status_code, str(r.url), r.text
+        resp = self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        status = resp.status if resp else 0
+        return status, self._page.url, self._page.content()
 
 
 def make_fetcher(cfg: Config, conn, run_id: int, log=print) -> Fetcher:
-    return HttpFetcher(cfg, conn, run_id, log)
+    return BrowserFetcher(cfg, conn, run_id, log)

@@ -32,7 +32,7 @@ def _brands(cfg, args):
 
 
 def _network_run(cfg, conn, name: str, args, body) -> int:
-    """Open an HTTP session, run body(fetcher, stats, log), and always record how the run ended."""
+    """Open the headless browser, run body(fetcher, stats, log), and always record how the run ended."""
     log = Logger(cfg, name)
     run_id = db.start_run(conn, name, vars(args))
     stats = pipeline.Stats()
@@ -79,11 +79,11 @@ def cmd_probe(cfg, conn, args):
             pg = fx.get(pipeline._search_url(cfg.brands[0], query="126300", pageSize=60), "search")
             n = len(pipeline.parse_search(pg.html, cfg.brands[0].c24_slug).hits)
             print(f"  search page          HTTP {pg.status}, {n} listings found")
-        print("Looks good: Chrono24 answers plain HTTP from this machine.")
+        print("Looks good: the scraper can run from this machine.")
     except Blocked as e:
         reason = "challenge"
         print(f"  BLOCKED: {e}")
-        print("Chrono24 refused this client from this machine. Wait a few hours and try again.")
+        print("Chrono24 served a challenge. Wait a few hours and try again.")
     except Exception as e:
         reason = f"error: {e}"
         print(f"  ERROR: {e}")

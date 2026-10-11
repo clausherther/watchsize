@@ -15,6 +15,7 @@ Needs Python 3.11+.
 cd ~/dev/watchsize
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e '.[dev]'
+playwright install chromium    # one-time download of the headless browser
 watchsize init                 # creates the watchsize schema, syncs brands/models from watchsize.toml
 pytest -q                      # unit tests (integration tests need WATCHSIZE_TEST_DB, see below)
 ```
@@ -22,7 +23,7 @@ pytest -q                      # unit tests (integration tests need WATCHSIZE_TE
 ## First run
 
 ```sh
-watchsize probe                # 3 requests: does Chrono24 answer plain HTTP from this machine?
+watchsize probe                # 3 requests: check Chrono24 answers this machine
 watchsize discover             # find Datejust references (~60–120 requests)
 watchsize status
 watchsize sample --max-refs 10 # fetch listings for 10 references first and look at the results
@@ -65,7 +66,8 @@ the dealer uses the "41 x 48 mm" diameter format.
 
 * One request every 8–18 s with jitter, plus a 1–3 min break every 40 requests.
 * Hard cap of 400 requests per calendar day across all runs (`daily_page_cap`).
-* Plain HTTPS with httpx (HTTP/2, one cookie session per run, ordinary Accept headers).
+* Headless Chromium via Playwright (as in the chrono24-scraper prices app): one hidden
+  browser per run, `page.goto()` per page, HTML from `page.content()`.
 * **If Chrono24 serves a challenge page or a 403/429, the run stops immediately**
   (`stop_reason = 'challenge'`). Don't retry right away; leave it for several hours or
   until the next day. The scraper never tries to solve or bypass a challenge.
