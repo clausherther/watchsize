@@ -186,15 +186,8 @@ class Fetcher:
 
 # ====================================================================== backends
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/122.0.0.0 Safari/537.36"
-)
-
-
 class BrowserFetcher(Fetcher):
-    """Headless Chromium via Playwright; one browser and one tab for the whole run."""
+    """Chromium via Playwright (headless by default); one browser and one tab for the whole run."""
 
     def _open(self) -> None:
         from playwright.sync_api import sync_playwright
@@ -204,11 +197,10 @@ class BrowserFetcher(Fetcher):
         if exe := self.cfg.fetch.get("executable_path"):   # optional: use a specific Chromium binary
             kwargs["executable_path"] = exe
         self._browser = self._pw.chromium.launch(**kwargs)
-        self._context = self._browser.new_context(
-            viewport={"width": 1920, "height": 1080},
-            user_agent=self.cfg.fetch.get("user_agent") or USER_AGENT,
-            locale="en-US",
-        )
+        ctx = {"viewport": {"width": 1440, "height": 900}, "locale": "en-US"}
+        if ua := self.cfg.fetch.get("user_agent"):
+            ctx["user_agent"] = ua
+        self._context = self._browser.new_context(**ctx)
         self._page = self._context.new_page()
 
     def _close(self) -> None:
@@ -220,7 +212,12 @@ class BrowserFetcher(Fetcher):
                 self._pw.stop()
 
     def _request(self, url: str) -> tuple[int, str, str]:
-        resp = self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        first = not self._last
+        # First page of a run: let it load completely and stay a few seconds, like a visitor
+        # landing on the site, so the site's own scripts finish before we move on.
+        resp = self._page.goto(url, wait_until="load" if first else "domcontentloaded", timeout=45000)
+        if first:
+            self._page.wait_for_timeout(random.uniform(4000, 8000))
         status = resp.status if resp else 0
         return status, self._page.url, self._page.content()
 

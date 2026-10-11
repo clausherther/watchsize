@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
-import tomllib
+try:
+    import tomllib  # Python 3.11+
+except ImportError:  # Python 3.9 / 3.10
+    import tomli as tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 

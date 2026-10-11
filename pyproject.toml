@@ -2,12 +2,13 @@
 name = "watchsize"
 version = "0.1.0"
 description = "Reference-level wristwatch dimensions, sourced from Chrono24 US dealer listings"
-requires-python = ">=3.11"
+requires-python = ">=3.9"
 dependencies = [
     "playwright>=1.45",
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
     "psycopg[binary]>=3.1",
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
