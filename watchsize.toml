@@ -1,0 +1,47 @@
+# watchsize configuration. Paths are relative to this file.
+
+[database]
+# No user/password: libpq uses your macOS user and local trust/peer auth.
+# Override with the WATCHSIZE_DB environment variable.
+url = "postgresql://localhost:5432/projects"
+
+[paths]
+cache_dir = "data/raw"           # gzipped HTML of every page fetched
+browser_profile = "data/browser-profile"
+log_dir = "logs"
+
+[fetch]
+browser_channel = "chrome"       # use the installed Google Chrome; "" = Playwright's Chromium
+headless = false                 # a visible window is much less likely to be challenged
+min_delay_s = 8                  # jittered delay between requests
+max_delay_s = 18
+long_pause_every = 40            # every ~N requests take a longer break
+long_pause_s = [60, 180]
+daily_page_cap = 400             # hard cap on requests per calendar day (all runs combined)
+
+[sampling]
+target_dealers = 5               # stop sampling a reference once this many distinct dealers reported specs
+max_listing_fetches_per_ref = 10 # per sampling pass
+resample_after_days = 30         # retry references whose search came up short
+
+[discovery]
+search_pages_per_model = 3       # newest-first search result pages scanned per run (120 listings each)
+max_candidate_checks = 60        # catalog lookups for unknown reference numbers per run
+
+[[brand]]
+slug = "rolex"
+name = "Rolex"
+c24_slug = "rolex"
+c24_manufacturer_id = 221
+# Catalog model names (as shown on Chrono24 reference pages) that are in scope.
+models = ["Datejust", "Datejust 31", "Datejust 36", "Datejust 41", "Datejust II"]
+# Model/collection pages whose reference links seed discovery.
+seed_pages = [
+    "/rolex/datejust--mod45.htm",
+    "/rolex/datejust-36--mod2787.htm",
+    "/rolex/datejust-41--mod3025.htm",
+    "/rolex/datejust-31--mod3023.htm",
+    "/rolex/datejust-ii--mod46.htm",
+]
+# Chrono24 model ids scanned (newest first) to spot new references.
+search_model_ids = [45, 46]

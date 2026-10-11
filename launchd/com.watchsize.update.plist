@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.watchsize.update</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/claus/dev/watchsize/.venv/bin/watchsize</string>
+        <string>update</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/claus/dev/watchsize</string>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>2</integer>
+        <key>Minute</key>
+        <integer>17</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/Users/claus/dev/watchsize/logs/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/claus/dev/watchsize/logs/launchd.err.log</string>
+</dict>
+</plist>
