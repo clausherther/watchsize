@@ -1,174 +1,201 @@
-"""End-to-end pipeline test against a real Postgres, with a fake HTTP client serving fixture pages.
-
-Runs only when WATCHSIZE_TEST_DB points at a database whose name contains 'test'
-(it drops and recreates the watchsize schema there).
-"""
+"""End-to-end: discovery -> fetch -> resolve against a real Postgres, with a fake HTTP client
+serving the fixture pages. Runs only when WATCHSIZE_TEST_DB names a database containing 'test'
+(it drops and recreates the watchsize schema there)."""
 import os
-import re
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from watchsize import db, pipeline
+from watchsize import db, pipeline, review
 from watchsize.config import BrandConfig, Config
-from watchsize.fetch import Blocked, Fetcher
+from watchsize.fetch import DailyCapReached, Fetcher
 from watchsize.resolve import resolve
-from watchsize import review
 
 FX = Path(__file__).parent / "fixtures"
 TEST_DB = os.environ.get("WATCHSIZE_TEST_DB")
-pytestmark = pytest.mark.skipif(not TEST_DB or "test" not in TEST_DB.rsplit("/", 1)[-1],
+pytestmark = pytest.mark.skipif(not TEST_DB or "test" not in TEST_DB.rsplit("/", 1)[-1].split("?")[0],
                                 reason="set WATCHSIZE_TEST_DB to a *test* database to run")
 
-LISTING = (FX / "listing_48940030.html").read_text()
-CATALOG = (FX / "catalog_126300.html").read_text()
-
-
-def listing(lid, dealer, diameter="41 mm", thickness="12.0 mm", location="United States of America, Miami"):
-    h = LISTING.replace("48940030", str(lid)).replace("bondtimepieces", dealer)
-    h = h.replace("41 mm", diameter).replace("12.0 mm", thickness)
-    return h.replace("United States of America, New York, New York", location)
-
-
-def search_page(ids):
-    links = "".join(f'<a href="/rolex/x--id{i}.htm" class="wt-listing-item-link"><p>Rolex Datejust</p></a>' for i in ids)
-    return f"<html><body><p>{len(ids)} listings</p>{links}</body></html>"
-
+R, O, T, L = ("https://www.rolex.com", "https://www.omegawatches.com",
+              "https://www.tudorwatch.com", "https://www.longines.com")
+OMEGA_DIVER = O + "/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-"
 
 ROUTES = {
-    # discovery
-    r"/search/index\.htm\?.*models=45": (FX / "search_snippet.html").read_text(),
-    r"/rolex/ref-126300\.htm": CATALOG,
-    r"/rolex/ref-16234\.htm": CATALOG.replace("126300", "16234").replace("Datejust 41", "Datejust 36")
-                                     .replace("41.0 x 48.0 mm", "36 mm")
-                                     .replace("16234-0017, 16234-0013", "ref. 16234, 16234G, 16234J"),
-    r"/rolex/ref-178240\.htm": CATALOG.replace("126300", "178240").replace("<td> Datejust </td>", "<td> Lady-Datejust </td>"),
-    # sampling
-    r"/search/index\.htm\?.*query=126300": search_page([1001, 1002, 1003, 1004, 1005, 1006, 1007]),
-    r"--id1001\.htm": listing(1001, "dealer-a"),
-    r"--id1002\.htm": listing(1002, "dealer-b", diameter="41 x 48 mm"),
-    r"--id1003\.htm": listing(1003, "dealer-c", thickness="11.7 mm"),
-    r"--id1004\.htm": listing(1004, "dealer-a"),                              # same dealer again
-    r"--id1005\.htm": "<html><body>This listing is no longer available</body></html>",  # gone
-    r"--id1006\.htm": listing(1006, "dealer-e", location="Germany, Berlin"),  # not US
-    r"--id1007\.htm": listing(1007, "dealer-f", diameter="41 x 48 mm"),
-    r"/search/index\.htm\?.*query=16234": search_page([2001]),
-    r"--id2001\.htm": listing(2001, "dealer-a", diameter="36 mm", thickness="").replace(">\n         126300\n", ">\n         16234G\n"),
-    r"challenge": (FX / "challenge.html").read_text(),
+    R + "/robots.txt": "User-agent: *\nCrawl-delay: 2\nDisallow: /content/rolex/\n",
+    R + "/api/sm/en-us/sitemap.xml": "rolex_sitemap.xml",
+    R + "/en-us/watches/datejust/m126300-0001": "rolex_m126300-0001.html",
+    R + "/en-us/watches/datejust/m278240-0001": "rolex_m278240-0001.html",
+    O + "/robots.txt": "User-agent: *\nDisallow: /en-us/watches/de-ville/ladymatic/\n",
+    O + "/en-us/watches": "omega_watches.html",
+    O + "/en-us/watches/seamaster/diver-300-m/catalog": "omega_catalog_p1.html",
+    O + "/en-us/watches/seamaster/diver-300-m/catalog?p=2": "omega_catalog_p2.html",
+    OMEGA_DIVER + "21030422001001": "omega_21030422001001.html",
+    T + "/sitemap_en.xml": "tudor_sitemap.xml",
+    T + "/en/watches/black-bay-58": "tudor_collection.html",
+    T + "/en/watch-family/daring-watches/m79360n-0024": "tudor_m79360n-0024.html",
+    T + "/en/watches/tudor-northflag/m9140g1a0u-0001": "tudor_m9140g1a0u-0001.html",
+    L + "/en-us/sitemap/products.xml": "longines_sitemap.xml",
+    L + "/en-us/p/watch-longines-spirit-pilot-l3-809-4-93-9": "longines_l3-809-4-93-9.html",
+    L + "/en-us/p/watch-longines-dolcevita-l5-255-4-71-6": "longines_l5-255-4-71-6.html",
 }
 
 
 class FakeFetcher(Fetcher):
-    """Real Fetcher logic (pacing, budget, cache, challenge detection) over canned pages."""
+    """Real Fetcher logic (robots, budget, cache, block detection) over canned pages."""
+    blocked_hosts = ()
 
     def _open(self):
         self.requests = []
         self.min_delay = self.max_delay = 0
 
+    def _pace(self, min_delay):
+        self.paced_with = getattr(self, "paced_with", []) + [min_delay]
+
     def _request(self, url):
         self.requests.append(url)
-        for pat, html in ROUTES.items():
-            if re.search(pat, url):
-                status = 403 if pat == "challenge" else 200
-                return status, url, html
-        # Chrono24 redirects unknown reference pages to the brand index
-        return 200, "https://www.chrono24.com/rolex/index.htm", "<html>index</html>"
+        if any(h in url for h in self.blocked_hosts):
+            return 403, url, "<html><title>Access Denied</title>errors.edgesuite.net</html>"
+        body = ROUTES.get(url)
+        if body is None:
+            return 404, url, "<html>not found</html>"
+        if body.endswith((".html", ".xml")):
+            body = (FX / body).read_text()
+        return 200, url, body
+
+
+def brands():
+    return [
+        BrandConfig(slug="rolex", name="Rolex", skip_families=["lady-datejust"]),
+        BrandConfig(slug="omega", name="Omega", skip_families=["ladymatic", "tresor"]),
+        BrandConfig(slug="tudor", name="Tudor", skip_families=["clair-de-rose"]),
+        BrandConfig(slug="longines", name="Longines"),
+    ]
 
 
 @pytest.fixture()
 def env(tmp_path):
     with psycopg.connect(TEST_DB, autocommit=True) as c:
         c.execute("DROP SCHEMA IF EXISTS watchsize CASCADE")
-    brand = BrandConfig(slug="rolex", name="Rolex", c24_slug="rolex", c24_manufacturer_id=221,
-                        models=["Datejust"], seed_pages=[], search_model_ids=[45])
-    cfg = Config(root=tmp_path, db_url=TEST_DB, cache_dir=tmp_path / "raw",
-log_dir=tmp_path / "logs",
-                 fetch={"daily_page_cap": 100, "long_pause_every": 1000},
-                 sampling={"target_dealers": 4, "max_listing_fetches_per_ref": 10},
-                 discovery={"search_pages_per_model": 1, "max_candidate_checks": 20}, brands=[brand])
+    cfg = Config(root=tmp_path, db_url=TEST_DB, cache_dir=tmp_path / "raw", log_dir=tmp_path / "logs",
+                 fetch={"daily_page_cap": 200, "long_pause_every": 1000}, brands=brands())
     conn = db.connect(cfg)
     db.migrate(conn)
     db.sync_config(conn, cfg)
-    yield cfg, conn, brand
+    yield cfg, conn
     conn.close()
 
 
-def test_full_pipeline(env):
-    cfg, conn, brand = env
-    run = db.start_run(conn, "test", {})
+def run(cfg, conn, fetcher_cls=FakeFetcher, **kw):
+    run_id = db.start_run(conn, "test", {})
     stats = pipeline.Stats()
-    with FakeFetcher(cfg, conn, run, log=lambda m: None) as fx:
-        pipeline.discover(cfg, conn, fx, brand, stats, pages=1, max_checks=20, seeds=False)
-        refs_ = {r["ref"]: r for r in conn.execute("SELECT * FROM reference")}
-        assert set(refs_) == {"126300", "16234"}
-        assert refs_["126300"]["catalog_title"] == "Rolex Datejust 41 126300"
-        cand = {r["candidate"]: r["status"] for r in conn.execute("SELECT * FROM ref_candidate")}
-        assert cand["178240"] == "out_of_scope" and cand["6917"] == "invalid" and cand["126331"] == "invalid"
-        aliases = {r["alias"] for r in conn.execute("SELECT alias FROM reference_alias")}
-        assert "126300-0001" in aliases
+    with fetcher_cls(cfg, conn, run_id, log=lambda m: None) as fx:
+        blocked = pipeline.run_brands(cfg, conn, fx, cfg.brands, stats, lambda m: None,
+                                      do_discover=True, do_fetch=True, **kw)
+    resolve(conn, {b.slug: b.mens_min_diameter_mm for b in cfg.brands})
+    return fx, stats, blocked
 
-        pipeline.sample(cfg, conn, fx, brand, stats)
-        # Never asked for suffixed refs (those trip Cloudflare)
-        assert not any(re.search(r"ref-\d+-\d{4}", u) for u in fx.requests)
 
-    st = {r["id"]: r["status"] for r in conn.execute("SELECT id, status FROM listing")}
-    assert st[1005] == "gone" and st[1006] == "skipped" and st[1001] == "fetched"
-    # stopped once 4 distinct US dealers reported (a, b, c, f) -- all 7 were needed to get there
-    dealers = conn.execute(
-        "SELECT count(DISTINCT dealer_id) AS n FROM observation o JOIN reference r ON r.id=o.reference_id "
-        "WHERE r.ref='126300' AND source='listing'").fetchone()["n"]
-    assert dealers == 4
-    # 16234G listing mapped to 16234 via catalog alias
-    assert conn.execute("SELECT r.ref FROM listing l JOIN reference r ON r.id=l.reference_id WHERE l.id=2001"
-                        ).fetchone()["ref"] == "16234"
+def variants(conn):
+    return {r["variant_ref"]: (r["status"], r["skip_reason"]) for r in
+            conn.execute("SELECT variant_ref, status, skip_reason FROM variant")}
 
+
+def test_end_to_end(env):
+    cfg, conn = env
+    fx, stats, blocked = run(cfg, conn)
+    assert blocked == []
+    v = variants(conn)
+
+    # Rolex: one page per case reference, women's family never fetched, missing page -> gone
+    assert v["126300-0001"][0] == "fetched" and v["126300-0002"][0] == "new"
+    assert v["279135RBR-0001"] == ("skipped", "family lady-datejust")
+    assert v["124060-0001"][0] == "gone"
+    # Omega: robots.txt-disallowed catalog never requested; 34 mm skipped before fetching
+    assert not any("ladymatic" in u for u in fx.requests)
+    assert v["220.10.34.20.09.001"] == ("skipped", "34 mm < 36 mm")
+    assert v["210.30.42.20.01.001"][0] == "fetched" and v["210.30.42.20.03.001"][0] == "new"
+    assert v["210.32.42.20.01.001"][0] == "gone"          # from catalog page 2, page missing
+    # Tudor: sibling found via a product page got fetched in the same run
+    assert v["9140G1A0U-0001"][0] == "fetched"
+    assert v["35200-0001"] == ("skipped", "family clair-de-rose")
+    # Longines: one per case group; first variant's page missing -> falls back to the next one
+    assert v["L3.809.4.93.6"][0] == "gone" and v["L3.809.4.93.9"][0] == "fetched"
+    # Rolex robots Crawl-delay honoured
+    assert 2.0 in fx.paced_with
+
+    spec = {(r["brand"], r["ref"]): r for r in conn.execute("SELECT * FROM reference_spec")}
+    dj = spec[("Rolex", "126300")]
+    assert dj["is_mens"] is True and float(dj["case_diameter_mm"]) == 41 and dj["thickness_mm"] is None
+    assert float(dj["power_reserve_h"]) == 70 and dj["caliber"] == "3235"
+    assert spec[("Rolex", "278240")]["is_mens"] is False          # Rolex says Intermediate
+    om = spec[("Omega", "210.30.42.20")]
+    assert om["is_mens"] is True and float(om["lug_to_lug_mm"]) == 49.9 and float(om["lug_width_mm"]) == 20
+    assert om["title"].startswith("Diver 300M")
+    assert spec[("Tudor", "79360N")]["is_mens"] is True and float(spec[("Tudor", "79360N")]["thickness_mm"]) == 14.4
+    lo = spec[("Longines", "L3.809.4")]
+    assert lo["is_mens"] is True and float(lo["lug_width_mm"]) == 20 and float(lo["water_resistance_m"]) == 100
+    assert spec[("Longines", "L5.255.4")]["is_mens"] is False     # Longines says Woman
+    mens = {(r["brand"], r["ref"]) for r in conn.execute("SELECT brand, ref FROM mens_spec")}
+    assert mens == {("Rolex", "126300"), ("Omega", "210.30.42.20"), ("Tudor", "79360N"),
+                    ("Tudor", "9140G1A0U"), ("Longines", "L3.809.4")}
+
+    # manual values win and survive re-resolving; lookups work by variant code too
+    rid = review.ref_id(conn, pipeline.brand_id(conn, "rolex"), "m126300-0001")
+    review.set_override(conn, rid, "thickness_mm", "11.7", "measured")
     resolve(conn)
-    rid = review.ref_id(conn, db.brand_id(conn, "rolex"), "126300")
-    ra = {r["attribute"]: r for r in conn.execute("SELECT * FROM reference_attribute WHERE reference_id=%s", (rid,))}
-    assert ra["case_diameter_mm"]["status"] == "confirmed" and float(ra["case_diameter_mm"]["value_num"]) == 41
-    assert ra["thickness_mm"]["status"] == "confirmed" and float(ra["thickness_mm"]["value_num"]) == 12.0
-    assert ra["thickness_mm"]["n_dealers"] == 4 and ra["thickness_mm"]["n_agree"] == 3
-    assert ra["lug_to_lug_mm"]["status"] == "probable" and float(ra["lug_to_lug_mm"]["value_num"]) == 48
-    assert ra["lug_to_lug_mm"]["catalog_match"] is True
-    assert ra["power_reserve_h"]["status"] == "confirmed" and float(ra["power_reserve_h"]["value_num"]) == 70
-    assert ra["lug_width_mm"]["status"] == "none"
+    assert float(conn.execute("SELECT thickness_mm FROM mens_spec WHERE ref='126300'").fetchone()["thickness_mm"]) == 11.7
+    assert "manual (measured)" in review.show(conn, rid)
 
-    # manual value wins, shows in the wide view, and survives a re-resolve
-    review.set_override(conn, rid, "lug_width_mm", "21", "rolex.com")
-    resolve(conn)
-    spec = conn.execute("SELECT * FROM reference_spec WHERE ref='126300'").fetchone()
-    assert float(spec["lug_width_mm"]) == 21 and float(spec["thickness_mm"]) == 12.0
-    assert float(spec["water_resistance_m"]) == 100 and spec["caliber"] == "3235"
-    shown = review.show(conn, rid)
-    assert "override (rolex.com)" in shown and "11.7×1" in shown
+    # a second run fetches nothing new
+    fx2, _, _ = run(cfg, conn)
+    assert not any("/m126300-0001" in u or "21030422001001" in u for u in fx2.requests)
 
-    # offline re-parse reproduces the same observations
+    # re-parsing cached pages reproduces the same observations
     before = conn.execute("SELECT count(*) AS n FROM observation").fetchone()["n"]
-    s2 = pipeline.Stats()
-    pipeline.reparse_catalog(cfg, conn, brand, s2)
-    pipeline.reparse_listings(cfg, conn, brand, s2)
+    for b in cfg.brands:
+        pipeline.reparse(cfg, conn, b, pipeline.Stats())
     assert conn.execute("SELECT count(*) AS n FROM observation").fetchone()["n"] == before
 
 
-def test_challenge_stops_run(env):
-    cfg, conn, brand = env
-    run = db.start_run(conn, "test", {})
-    with FakeFetcher(cfg, conn, run, log=lambda m: None) as fx:
-        fx.get("/rolex/ref-126300.htm", "catalog")
-        with pytest.raises(Blocked):
-            fx.get("/challenge", "catalog")
-    outcomes = [r["outcome"] for r in conn.execute("SELECT outcome FROM page_fetch ORDER BY id")]
-    assert outcomes == ["ok", "ok", "challenge"]   # home page, ref page, challenge
+def test_conflict_between_variant_pages(env):
+    cfg, conn = env
+    for b in cfg.brands:
+        b.variants_per_reference = 2 if b.slug == "omega" else 1
+    ROUTES[OMEGA_DIVER + "21030422003001"] = "omega_21030422003001.html"
+    try:
+        run(cfg, conn)
+    finally:
+        del ROUTES[OMEGA_DIVER + "21030422003001"]
+    ra = conn.execute(
+        """SELECT ra.* FROM reference_attribute ra JOIN reference r ON r.id = ra.reference_id
+           WHERE r.ref = '210.30.42.20' AND ra.attribute = 'thickness_mm'""").fetchone()
+    assert ra["status"] == "conflict" and ra["n_pages"] == 2 and ra["n_agree"] == 1
+    assert {c["value"] for c in ra["candidates"]} == {13.56, 13.6}
+    other = conn.execute(
+        """SELECT ra.status FROM reference_attribute ra JOIN reference r ON r.id = ra.reference_id
+           WHERE r.ref = '210.30.42.20' AND ra.attribute = 'lug_width_mm'""").fetchone()
+    assert other["status"] == "official"
+
+
+def test_blocked_brand_is_skipped_others_continue(env):
+    cfg, conn = env
+
+    class Blocking(FakeFetcher):
+        blocked_hosts = ("tudorwatch.com",)
+
+    fx, stats, blocked = run(cfg, conn, fetcher_cls=Blocking)
+    assert blocked == ["tudor"]
+    assert conn.execute("SELECT count(*) AS n FROM page_fetch WHERE outcome='blocked'").fetchone()["n"] == 1
+    assert variants(conn)["L3.809.4.93.9"][0] == "fetched"       # brands after Tudor still ran
 
 
 def test_daily_cap(env):
-    cfg, conn, brand = env
-    cfg.fetch["daily_page_cap"] = 3                  # home page + 2
-    run = db.start_run(conn, "test", {})
-    from watchsize.fetch import DailyCapReached
-    with FakeFetcher(cfg, conn, run, log=lambda m: None) as fx:
-        fx.get("/rolex/ref-126300.htm", "catalog")
-        fx.get("/rolex/ref-126300.htm", "catalog")
+    cfg, conn = env
+    cfg.fetch["daily_page_cap"] = 3
+    run_id = db.start_run(conn, "test", {})
+    with FakeFetcher(cfg, conn, run_id, log=lambda m: None) as fx:
+        fx.get(R + "/api/sm/en-us/sitemap.xml", "sitemap")         # robots + sitemap = 2
+        fx.get(R + "/en-us/watches/datejust/m126300-0001", "product")
         with pytest.raises(DailyCapReached):
-            fx.get("/rolex/ref-126300.htm", "catalog")
+            fx.get(R + "/en-us/watches/datejust/m278240-0001", "product")

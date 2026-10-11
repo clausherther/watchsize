@@ -1,10 +1,10 @@
 [project]
 name = "watchsize"
-version = "0.1.0"
-description = "Reference-level wristwatch dimensions, sourced from Chrono24 US dealer listings"
+version = "0.2.0"
+description = "Reference-level wristwatch specifications from official brand websites"
 requires-python = ">=3.9"
 dependencies = [
-    "playwright>=1.45",
+    "httpx[http2]>=0.27",
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
     "psycopg[binary]>=3.1",

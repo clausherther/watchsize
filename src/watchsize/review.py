@@ -1,10 +1,7 @@
-"""Inspecting and correcting resolved values from the terminal."""
+"""Inspecting and correcting values from the terminal."""
 from __future__ import annotations
 
-import json
 from decimal import Decimal, InvalidOperation
-
-from .resolve import resolve
 
 
 def _fmt(v, unit=None) -> str:
@@ -17,24 +14,37 @@ def _fmt(v, unit=None) -> str:
 
 
 def ref_id(conn, brand_id: int, ref: str) -> int | None:
+    """Find a reference by its case-level ref or any variant code (case-insensitive, M prefix optional)."""
+    r = ref.strip().upper()
+    if len(r) > 1 and r[0] == "M" and r[1].isdigit():
+        r = r[1:]
     row = conn.execute(
-        """SELECT id FROM reference WHERE brand_id=%(b)s AND ref=%(r)s
-           UNION ALL SELECT reference_id FROM reference_alias WHERE brand_id=%(b)s AND alias=%(r)s LIMIT 1""",
-        {"b": brand_id, "r": ref.upper()},
+        """SELECT id FROM reference WHERE brand_id=%(b)s AND upper(ref)=%(r)s
+           UNION ALL
+           SELECT reference_id FROM variant WHERE brand_id=%(b)s AND upper(variant_ref)=%(r)s
+           LIMIT 1""",
+        {"b": brand_id, "r": r},
     ).fetchone()
     return row["id"] if row else None
 
 
 def show(conn, rid: int) -> str:
     r = conn.execute(
-        """SELECT r.ref, r.catalog_title, m.name AS model,
-                  (SELECT count(DISTINCT dealer_id) FROM observation o
-                   WHERE o.reference_id=r.id AND o.source='listing') AS dealers,
-                  (SELECT count(*) FROM listing l WHERE l.reference_id=r.id) AS listings
-           FROM reference r LEFT JOIN model m ON m.id=r.model_id WHERE r.id=%s""",
+        """SELECT r.*, b.name AS brand,
+                  (SELECT string_agg(variant_ref || ' (' || status || ')', ', ' ORDER BY variant_ref)
+                     FROM variant v WHERE v.reference_id = r.id) AS variants,
+                  (SELECT url FROM variant v WHERE v.reference_id = r.id AND status='fetched' LIMIT 1) AS url
+           FROM reference r JOIN brand b ON b.id = r.brand_id WHERE r.id=%s""",
         (rid,),
     ).fetchone()
-    lines = [f"{r['catalog_title'] or r['ref']}  (model {r['model']}, {r['listings']} listings, {r['dealers']} dealers)", ""]
+    mens = {True: "men's", False: "not men's", None: "men's: unknown"}[r["is_mens"]]
+    lines = [
+        f"{r['brand']} {r['ref']}  {r['title'] or ''}",
+        f"  family: {r['family'] or '—'}   gender on site: {r['gender'] or '—'}   → {mens}",
+        f"  variants: {r['variants'] or '—'}",
+        f"  {r['url'] or ''}",
+        "",
+    ]
     rows = conn.execute(
         """SELECT a.label, a.unit, a.kind, ra.* FROM attribute a
            LEFT JOIN reference_attribute ra ON ra.attribute=a.name AND ra.reference_id=%s
@@ -44,18 +54,14 @@ def show(conn, rid: int) -> str:
     for x in rows:
         if x["override_num"] is not None or x["override_text"] is not None:
             val = _fmt(x["override_num"] if x["kind"] == "num" else x["override_text"], x["unit"])
-            status = f"override ({x['override_note'] or 'no note'})"
+            status = f"manual ({x['override_note'] or 'no note'})"
         else:
             val = _fmt(x["value_num"] if x["kind"] == "num" else x["value_text"], x["unit"])
-            status = x["status"] or "unresolved"
-            if x["n_dealers"]:
-                status += f" {x['n_agree']}/{x['n_dealers']}"
+            status = x["status"] or "—"
         extra = ""
-        if x["candidates"] and len(x["candidates"]) > 1:
-            extra = "  [" + ", ".join(f"{_fmt(c['value'])}×{c['dealers']}" for c in x["candidates"]) + "]"
-        if x["catalog_value"] is not None and x["catalog_match"] is False:
-            extra += f"  catalog says {x['catalog_value']}"
-        lines.append(f"  {x['label']:<17} {val:<22} {status}{extra}")
+        if x["candidates"]:
+            extra = "  [" + ", ".join(f"{_fmt(c['value'])}×{c['pages']}" for c in x["candidates"]) + "]"
+        lines.append(f"  {x['label']:<17} {val[:40]:<42} {status}{extra}")
     return "\n".join(lines)
 
 
@@ -73,60 +79,61 @@ def set_override(conn, rid: int, attribute: str, value: str | None, note: str | 
                 raise SystemExit(f"{attribute} needs a number, got {value!r}")
         else:
             text = value
-    # make sure a row exists
-    resolve(conn, [rid])
     conn.execute(
-        """UPDATE reference_attribute SET override_num=%s, override_text=%s, override_note=%s,
-                  override_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END
+        """INSERT INTO reference_attribute (reference_id, attribute, status) VALUES (%s, %s, 'none')
+           ON CONFLICT (reference_id, attribute) DO NOTHING""",
+        (rid, attribute),
+    )
+    conn.execute(
+        """UPDATE reference_attribute
+           SET override_num=%s, override_text=%s, override_note=%s,
+               override_at = CASE WHEN %s THEN now() ELSE NULL END
            WHERE reference_id=%s AND attribute=%s""",
-        (num, text, note if value is not None else None, value, rid, attribute),
+        (num, text, note if value is not None else None, value is not None, rid, attribute),
     )
     conn.commit()
 
 
-def queue(conn, brand_id: int, statuses=("disputed",), attributes: list[str] | None = None):
-    sql = """SELECT r.id, r.ref, ra.attribute, ra.status, ra.candidates
-             FROM reference_attribute ra JOIN reference r ON r.id = ra.reference_id
-             WHERE r.brand_id=%(b)s AND ra.status = ANY(%(s)s)
-               AND ra.override_num IS NULL AND ra.override_text IS NULL"""
-    params = {"b": brand_id, "s": list(statuses)}
+def interactive(conn, brand_ids: list[int], mode: str, attributes: list[str] | None) -> None:
+    """mode 'conflicts': pages disagree. mode 'missing': men's references with no value yet."""
+    if mode == "conflicts":
+        sql = """SELECT r.id, r.ref, r.title, b.name AS brand, a.name AS attribute, a.label, a.unit, ra.candidates
+                 FROM reference_attribute ra JOIN reference r ON r.id = ra.reference_id
+                 JOIN brand b ON b.id = r.brand_id JOIN attribute a ON a.name = ra.attribute
+                 WHERE ra.status = 'conflict' AND ra.override_num IS NULL AND ra.override_text IS NULL"""
+    else:
+        sql = """SELECT r.id, r.ref, r.title, b.name AS brand, a.name AS attribute, a.label, a.unit, NULL AS candidates
+                 FROM reference r JOIN brand b ON b.id = r.brand_id CROSS JOIN attribute a
+                 LEFT JOIN reference_attribute ra ON ra.reference_id = r.id AND ra.attribute = a.name
+                 WHERE r.is_mens AND coalesce(ra.status, 'none') = 'none'
+                   AND ra.override_num IS NULL AND ra.override_text IS NULL"""
+    sql += " AND r.brand_id = ANY(%(b)s)"
+    params = {"b": brand_ids}
     if attributes:
-        sql += " AND ra.attribute = ANY(%(a)s)"
+        sql += " AND a.name = ANY(%(a)s)"
         params["a"] = attributes
-    sql += " ORDER BY r.ref, ra.attribute"
-    return conn.execute(sql, params).fetchall()
-
-
-def interactive(conn, brand_id: int, statuses, attributes) -> None:
-    items = queue(conn, brand_id, statuses, attributes)
+    sql += " ORDER BY b.name, r.ref, a.sort"
+    items = conn.execute(sql, params).fetchall()
     if not items:
         print("Nothing to review.")
         return
-    print(f"{len(items)} values to review. For each: number = pick that candidate, "
-          "type a value to override, Enter = skip, q = quit.\n")
+    print(f"{len(items)} values. Type a value to save it, a number to pick a candidate, "
+          "Enter to skip, q to quit.\n")
     for it in items:
+        print(f"{it['brand']} {it['ref']}  {it['title'] or ''}\n  {it['label']}"
+              + (f" ({it['unit']})" if it["unit"] else ""))
         cands = it["candidates"] or []
-        print(f"{it['ref']}  {it['attribute']}  ({it['status']})")
         for i, c in enumerate(cands, 1):
-            print(f"   {i}) {_fmt(c['value'])}   from {c['dealers']} dealer(s)")
-        listings = conn.execute(
-            """SELECT DISTINCT ON (d.c24_slug) l.url, d.c24_slug,
-                      coalesce(o.value_num::text, o.value_text) AS v
-               FROM observation o JOIN listing l ON l.id=o.listing_id LEFT JOIN dealer d ON d.id=o.dealer_id
-               WHERE o.reference_id=%s AND o.attribute=%s AND o.source='listing'
-               ORDER BY d.c24_slug, l.id DESC LIMIT 8""",
-            (it["id"], it["attribute"]),
-        ).fetchall()
-        for l in listings:
-            print(f"      {l['v']:<8} {l['c24_slug']:<24} {l['url']}")
+            print(f"   {i}) {_fmt(c['value'])}   on {c['pages']} page(s)")
         ans = input("   > ").strip()
         if ans.lower() == "q":
             break
         if not ans:
             continue
-        if ans.isdigit() and 1 <= int(ans) <= len(cands):
+        if cands and ans.isdigit() and 1 <= int(ans) <= len(cands):
             value, note = str(cands[int(ans) - 1]["value"]), "picked in review"
         else:
-            value, note = ans, "entered in review"
+            value = ans
+            note = input("   source/note (optional) > ").strip() or "entered in review"
         set_override(conn, it["id"], it["attribute"], value, note)
         print("   saved\n")

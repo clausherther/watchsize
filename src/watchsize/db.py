@@ -19,6 +19,10 @@ def connect(cfg: Config) -> psycopg.Connection:
 
 def migrate(conn: psycopg.Connection) -> list[str]:
     """Apply sql/NNN_*.sql files not yet recorded in watchsize.schema_migration."""
+    old = conn.execute("SELECT to_regclass('watchsize.dealer') IS NOT NULL AS e").fetchone()["e"]
+    if old:
+        raise SystemExit("The watchsize schema is from the earlier Chrono24 version. "
+                         "Run `watchsize init --reset` to drop and recreate it.")
     exists = conn.execute(
         "SELECT to_regclass('watchsize.schema_migration') IS NOT NULL AS e"
     ).fetchone()["e"]
@@ -39,23 +43,13 @@ def migrate(conn: psycopg.Connection) -> list[str]:
 
 
 def sync_config(conn: psycopg.Connection, cfg: Config) -> None:
-    """Upsert brands and in-scope models from watchsize.toml."""
+    """Upsert brands from watchsize.toml."""
     for b in cfg.brands:
-        brand_id = conn.execute(
-            """INSERT INTO brand (slug, name, c24_slug, c24_manufacturer_id)
-               VALUES (%s, %s, %s, %s)
-               ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, c24_slug = EXCLUDED.c24_slug,
-                   c24_manufacturer_id = EXCLUDED.c24_manufacturer_id
-               RETURNING id""",
-            (b.slug, b.name, b.c24_slug, b.c24_manufacturer_id),
-        ).fetchone()["id"]
-        conn.execute("UPDATE model SET in_scope = false WHERE brand_id = %s", (brand_id,))
-        for m in b.models:
-            conn.execute(
-                """INSERT INTO model (brand_id, name, in_scope) VALUES (%s, %s, true)
-                   ON CONFLICT (brand_id, name) DO UPDATE SET in_scope = true""",
-                (brand_id, m),
-            )
+        conn.execute(
+            """INSERT INTO brand (slug, name) VALUES (%s, %s)
+               ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name""",
+            (b.slug, b.name),
+        )
     conn.commit()
 
 

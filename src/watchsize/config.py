@@ -1,23 +1,23 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
 try:
     import tomllib  # Python 3.11+
 except ImportError:  # Python 3.9 / 3.10
     import tomli as tomllib
-from dataclasses import dataclass, field
-from pathlib import Path
 
 
 @dataclass
 class BrandConfig:
-    slug: str
+    slug: str                                   # must match a module in watchsize.sources
     name: str
-    c24_slug: str
-    c24_manufacturer_id: int | None
-    models: list[str]
-    seed_pages: list[str] = field(default_factory=list)
-    search_model_ids: list[int] = field(default_factory=list)
+    enabled: bool = True
+    variants_per_reference: int = 1             # product pages fetched per case-level reference
+    mens_min_diameter_mm: float = 36.0          # used when the brand doesn't publish gender
+    skip_families: list[str] = field(default_factory=list)   # e.g. women's-only collections
 
 
 @dataclass
@@ -27,15 +27,16 @@ class Config:
     cache_dir: Path
     log_dir: Path
     fetch: dict
-    sampling: dict
-    discovery: dict
     brands: list[BrandConfig]
 
     def brand(self, slug: str) -> BrandConfig:
         for b in self.brands:
             if b.slug == slug:
                 return b
-        raise KeyError(f"brand {slug!r} not in config")
+        raise SystemExit(f"brand {slug!r} not in watchsize.toml (have: {', '.join(b.slug for b in self.brands)})")
+
+    def enabled_brands(self) -> list[BrandConfig]:
+        return [b for b in self.brands if b.enabled]
 
 
 def find_config(start: Path | None = None) -> Path:
@@ -60,7 +61,5 @@ def load_config(path: Path | None = None) -> Config:
         cache_dir=root / paths.get("cache_dir", "data/raw"),
         log_dir=root / paths.get("log_dir", "logs"),
         fetch=raw.get("fetch", {}),
-        sampling=raw.get("sampling", {}),
-        discovery=raw.get("discovery", {}),
         brands=[BrandConfig(**b) for b in raw.get("brand", [])],
     )

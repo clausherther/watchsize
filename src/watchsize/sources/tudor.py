@@ -1,0 +1,125 @@
+"""tudorwatch.com
+
+Discovery: /sitemap_en.xml lists some product pages and every collection page
+(/en/watches/<family>). The sitemap is incomplete, so collection pages and product pages
+are also scanned for product links:
+  /en/watches/<family>/m<case ref>-<4 digits>   or   /en/watch-family/<theme>/m<...>
+Product page: "Watch Specifications" sections, each <h3> heading followed by <p> lines:
+  Case: "41mm stainless steel case ...", "Lugs: 22mm lug width", "Case thickness: 14.4mm"
+Tudor publishes no lug-to-lug and no gender; the men's filter uses case size.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from bs4 import BeautifulSoup
+
+from .. import values as V
+from .base import Listing, Product, ProductLink, Source, put_num, put_text
+
+BASE = "https://www.tudorwatch.com"
+_PRODUCT = re.compile(r"^https://www\.tudorwatch\.com/en/(watches|watch-family)/([a-z0-9-]+)/m([0-9a-z]+)-(\d{4})/?$", re.I)
+_COLLECTION = re.compile(r"^https://www\.tudorwatch\.com/en/watches/[a-z0-9-]+/?$")
+_HREF = re.compile(r'href="((?:https://www\.tudorwatch\.com)?/en/(?:watches|watch-family)/[a-z0-9-]+/m[0-9a-z]+-\d{4})"', re.I)
+
+
+class Tudor(Source):
+    slug = "tudor"
+    name = "Tudor"
+
+    def start_urls(self):
+        return [BASE + "/sitemap_en.xml"]
+
+    def link_for(self, url):
+        if url.startswith("/"):
+            url = BASE + url
+        m = _PRODUCT.match(url)
+        if not m:
+            return None
+        case, n = m.group(3).upper(), m.group(4)
+        family = m.group(2).lower() if m.group(1) == "watches" else None
+        return ProductLink(url=url.rstrip("/"), variant_ref=f"{case}-{n}", case_ref=case, family=family)
+
+    def _links(self, body):
+        out, seen = [], set()
+        for href in _HREF.findall(body):
+            link = self.link_for(href)
+            if link and link.variant_ref not in seen:
+                seen.add(link.variant_ref)
+                out.append(link)
+        return out
+
+    def parse_listing(self, url, body):
+        out = Listing()
+        if "<urlset" in body or "<sitemapindex" in body:
+            for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body):
+                if link := self.link_for(loc):
+                    out.products.append(link)
+                elif _COLLECTION.match(loc):
+                    out.pages.append(loc.rstrip("/"))
+        else:
+            out.products = self._links(body)
+        return out
+
+    def parse_product(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return None
+        soup = BeautifulSoup(html, "lxml")
+        sections: dict[str, list[str]] = {}
+        for li in soup.find_all("li"):
+            h3 = li.find("h3")
+            if not h3:
+                continue
+            head = V.clean(h3.get_text(" "))
+            lines = []
+            for p in li.find_all("p"):
+                for br in p.find_all("br"):
+                    br.replace_with("\n")
+                lines.extend(V.clean(x) for x in p.get_text().split("\n"))
+            lines = [l for l in lines if l]
+            if head and lines and head not in sections:
+                sections[head] = lines
+        text = "\n".join(l for ls in sections.values() for l in ls)
+        if not sections or not re.search(r"\d\s*mm", text):
+            return None
+
+        specs: dict = {}
+        case_lines = sections.get("Case", [])
+        first_case = case_lines[0] if case_lines else ""
+        m = re.search(r"(\d{2}(?:[.,]\d)?)\s*mm\b", first_case)
+        put_num(specs, "case_diameter_mm", V.diameter(m.group(0)) if m else None, first_case)
+        m = re.search(r"(\d{1,2}(?:[.,]\d)?)\s*mm\s+lug width", text, re.I)
+        put_num(specs, "lug_width_mm", V.lug_width(m.group(0)) if m else None, m.group(0) if m else None)
+        m = re.search(r"Case thickness:\s*(\d{1,2}(?:[.,]\d+)?)\s*mm", text, re.I)
+        put_num(specs, "thickness_mm", V.thickness(m.group(1) + " mm") if m else None, m.group(0) if m else None)
+        wp = next(iter(sections.get("Waterproofness", [])), None)
+        put_num(specs, "water_resistance_m", V.water_resistance_m(wp), wp)
+        m = re.search(r"power reserve[^.\n]*?\d+\s*hours", text, re.I)
+        put_num(specs, "power_reserve_h", V.power_reserve_h(m.group(0)) if m else None, m.group(0) if m else None)
+        mv = next(iter(sections.get("Movement", [])), None)
+        m = re.search(r"Calibre\s+([A-Z]{1,3}\s?\d{3,5}[A-Z]?)", text)
+        put_text(specs, "caliber", m.group(1).replace(" ", "") if m else None, mv)
+        if len(sections.get("Movement", [])) > 1:
+            put_text(specs, "movement", sections["Movement"][1], sections["Movement"][1])
+        put_text(specs, "case_material", re.sub(r"^\d{2}(?:[.,]\d)?\s*mm\s*", "", first_case) or None, first_case)
+        bz = next(iter(sections.get("Bezel", [])), None)
+        put_text(specs, "bezel", bz, bz)
+        cr = next(iter(sections.get("Crystal", [])), None)
+        put_text(specs, "crystal", cr, cr)
+
+        title = None
+        for s in soup.find_all("script", type="application/ld+json"):
+            try:
+                d = json.loads(s.string or "")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("@type") == "Product":
+                title = V.clean(d.get("name"))
+                break
+        if not title and soup.title and soup.title.string:
+            title = V.clean(soup.title.string.split("|")[0])
+        return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
+                       family=link.family, gender=None, specs=specs,
+                       related=[l for l in self._links(html) if l.variant_ref != link.variant_ref])

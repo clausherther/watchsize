@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from . import db, pipeline, review
+from . import db, pipeline, review, sources
 from .config import load_config
 from .fetch import Blocked, DailyCapReached, make_fetcher
 from .resolve import resolve
@@ -28,25 +28,26 @@ class Logger:
 
 
 def _brands(cfg, args):
-    return [cfg.brand(args.brand)] if getattr(args, "brand", None) else cfg.brands
+    return [cfg.brand(args.brand)] if getattr(args, "brand", None) else cfg.enabled_brands()
+
+
+def _cutoffs(cfg):
+    return {b.slug: b.mens_min_diameter_mm for b in cfg.brands}
 
 
 def _network_run(cfg, conn, name: str, args, body) -> int:
-    """Open the headless browser, run body(fetcher, stats, log), and always record how the run ended."""
+    """Run body(fetcher, stats, log) and always record how the run ended."""
     log = Logger(cfg, name)
     run_id = db.start_run(conn, name, vars(args))
     stats = pipeline.Stats()
-    reason, code = "done", 0
+    reason, code, blocked = "done", 0, []
     try:
         with make_fetcher(cfg, conn, run_id, log) as fx:
             log(f"run {run_id}: {fx.remaining_today()} requests left in today's budget")
-            body(fx, stats, log)
-    except Blocked as e:
-        reason, code = "challenge", 2
-        log(f"STOPPED: {e}. Leave it alone for a few hours (or until tomorrow) before running again.")
+            blocked = body(fx, stats, log) or []
     except DailyCapReached as e:
         reason = "daily_cap"
-        log(f"stopped: {e}")
+        log(f"stopped: {e}. Run again tomorrow to continue where it left off.")
     except KeyboardInterrupt:
         reason, code = "interrupted", 130
         log("interrupted")
@@ -54,10 +55,11 @@ def _network_run(cfg, conn, name: str, args, body) -> int:
         reason, code = f"error: {e}", 1
         log(traceback.format_exc())
     finally:
+        if blocked:
+            reason = f"{reason}; blocked: {', '.join(blocked)}"
         db.finish_run(conn, run_id, reason, stats.counts)
-    if reason in ("done", "daily_cap", "interrupted"):
-        log("resolving...")
-        log(f"resolved: {resolve(conn)}")
+    log("resolving...")
+    log(f"resolved: {resolve(conn, _cutoffs(cfg))}")
     log(f"stats: {stats.counts}")
     log(f"log: {log.path}")
     return code
@@ -65,105 +67,136 @@ def _network_run(cfg, conn, name: str, args, body) -> int:
 
 # ---------------------------------------------------------------- commands
 
-def cmd_probe(cfg, conn, args):
-    """Three requests to see whether Chrono24 answers this machine with the configured backend."""
-    run_id = db.start_run(conn, "probe", vars(args))
-    reason = "done"
-    try:
-        with make_fetcher(cfg, conn, run_id, print) as fx:
-            print("  home page            OK")
-            fx.min_delay, fx.max_delay = 3, 6
-            pg = fx.get("/rolex/ref-126300.htm", "catalog")
-            ok = "Reference number" in pg.html
-            print(f"  reference page       HTTP {pg.status}, spec table {'found' if ok else 'MISSING'}")
-            pg = fx.get(pipeline._search_url(cfg.brands[0], query="126300", pageSize=60), "search")
-            n = len(pipeline.parse_search(pg.html, cfg.brands[0].c24_slug).hits)
-            print(f"  search page          HTTP {pg.status}, {n} listings found")
-        print("Looks good: the scraper can run from this machine.")
-    except Blocked as e:
-        reason = "challenge"
-        print(f"  BLOCKED: {e}")
-        print("Chrono24 served a challenge. Wait a few hours and try again.")
-    except Exception as e:
-        reason = f"error: {e}"
-        print(f"  ERROR: {e}")
-    finally:
-        db.finish_run(conn, run_id, reason, {})
-    return 0 if reason == "done" else 2
-
-
 def cmd_init(cfg, conn, args):
+    if args.reset:
+        exists = conn.execute("SELECT to_regnamespace('watchsize') IS NOT NULL AS e").fetchone()["e"]
+        if exists:
+            ans = input("This DROPS the watchsize schema and everything in it. Type 'yes' to continue: ")
+            if ans.strip().lower() != "yes":
+                print("cancelled")
+                return 1
+            conn.execute("DROP SCHEMA watchsize CASCADE")
+            conn.commit()
+            conn.execute("SET search_path = watchsize, public")
     applied = db.migrate(conn)
     db.sync_config(conn, cfg)
-    print(f"migrations applied: {applied or 'none (up to date)'}; brands/models synced from watchsize.toml")
+    print(f"migrations applied: {applied or 'none (up to date)'}; brands synced: "
+          f"{', '.join(b.slug for b in cfg.brands)}")
+
+
+def cmd_probe(cfg, conn, args):
+    """Per brand: robots.txt, the discovery start page, and one product page."""
+    run_id = db.start_run(conn, "probe", vars(args))
+    results = {}
+    with make_fetcher(cfg, conn, run_id, print) as fx:
+        fx.min_delay, fx.max_delay = 2, 4
+        for b in _brands(cfg, args):
+            src = sources.get(b.slug)
+            try:
+                start = src.start_urls()[0]
+                page = fx.get(start, "sitemap" if start.endswith(".xml") else "listing")
+                if page is None:
+                    results[b.slug] = "start page disallowed by robots.txt"
+                    continue
+                listing = src.parse_listing(page.final_url or start, page.html)
+                links = listing.products
+                if not links and listing.pages:
+                    page2 = fx.get(listing.pages[0], "listing")
+                    links = src.parse_listing(listing.pages[0], page2.html).products if page2 else []
+                if not links:
+                    results[b.slug] = f"start page OK (HTTP {page.status}) but no product links found"
+                    continue
+                pp = fx.get(links[0].url, "product")
+                prod = src.parse_product(links[0].url, pp.html) if pp and pp.outcome == "ok" else None
+                if prod is None:
+                    results[b.slug] = f"{len(links)} product links; product page did not parse ({links[0].url})"
+                else:
+                    vals = ", ".join(f"{k}={v[0] if v[0] is not None else v[1]}" for k, v in list(prod.specs.items())[:6])
+                    results[b.slug] = f"OK  {len(links)} product links; {prod.variant_ref}: {vals}"
+            except Blocked as e:
+                results[b.slug] = f"BLOCKED: {e}"
+            except Exception as e:
+                results[b.slug] = f"ERROR: {e}"
+    db.finish_run(conn, run_id, "done", results)
+    print()
+    for k, v in results.items():
+        print(f"  {k:<9} {v}")
+    return 0 if all(v.startswith("OK") for v in results.values()) else 2
 
 
 def cmd_discover(cfg, conn, args):
-    def body(fx, stats, log):
-        for b in _brands(cfg, args):
-            pipeline.discover(cfg, conn, fx, b, stats, log, pages=args.pages, max_checks=args.checks,
-                              seeds=not args.no_seeds)
-    return _network_run(cfg, conn, "discover", args, body)
+    return _network_run(cfg, conn, "discover", args, lambda fx, s, log: pipeline.run_brands(
+        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=True, do_fetch=False))
 
 
-def cmd_sample(cfg, conn, args):
-    only = [r.strip().upper() for r in args.refs.split(",")] if args.refs else None
-
-    def body(fx, stats, log):
-        for b in _brands(cfg, args):
-            pipeline.sample(cfg, conn, fx, b, stats, log, only=only, max_refs=args.max_refs)
-    return _network_run(cfg, conn, "sample", args, body)
+def cmd_fetch(cfg, conn, args):
+    return _network_run(cfg, conn, "fetch", args, lambda fx, s, log: pipeline.run_brands(
+        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=False, do_fetch=True, limit=args.limit))
 
 
 def cmd_update(cfg, conn, args):
-    """Everything a scheduled run needs: discover new refs, then sample what's under-covered."""
-    def body(fx, stats, log):
-        for b in _brands(cfg, args):
-            pipeline.discover(cfg, conn, fx, b, stats, log)
-            pipeline.sample(cfg, conn, fx, b, stats, log)
-    return _network_run(cfg, conn, "update", args, body)
+    """Everything a scheduled run needs: discover new watches, fetch them, resolve."""
+    return _network_run(cfg, conn, "update", args, lambda fx, s, log: pipeline.run_brands(
+        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=True, do_fetch=True, limit=args.limit))
 
 
 def cmd_reparse(cfg, conn, args):
     stats = pipeline.Stats()
     for b in _brands(cfg, args):
-        pipeline.reparse_catalog(cfg, conn, b, stats)
-        pipeline.reparse_listings(cfg, conn, b, stats)
+        pipeline.reparse(cfg, conn, b, stats)
     print(stats.counts)
-    print("resolved:", resolve(conn))
+    print("resolved:", resolve(conn, _cutoffs(cfg)))
 
 
 def cmd_resolve(cfg, conn, args):
-    print("resolved:", resolve(conn))
+    print("resolved:", resolve(conn, _cutoffs(cfg)))
 
 
 def cmd_status(cfg, conn, args):
-    q = lambda sql, *p: conn.execute(sql, p).fetchone()
-    print("references:", q("SELECT count(*) AS n FROM reference")["n"],
-          "| aliases:", q("SELECT count(*) AS n FROM reference_alias")["n"],
-          "| pending candidates:", q("SELECT count(*) AS n FROM ref_candidate WHERE status='pending'")["n"])
-    print("listings fetched:", q("SELECT count(*) AS n FROM listing WHERE status='fetched'")["n"],
-          "| dealers:", q("SELECT count(*) AS n FROM dealer")["n"],
-          "| requests today:", q("SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())")["n"])
-    print("\nstatus by attribute:")
     rows = conn.execute(
-        """SELECT a.label, ra.status, count(*) AS n FROM reference_attribute ra
-           JOIN attribute a ON a.name = ra.attribute GROUP BY a.sort, a.label, ra.status ORDER BY a.sort, ra.status"""
+        """SELECT b.name,
+                  count(DISTINCT r.id)                                   AS refs,
+                  count(DISTINCT r.id) FILTER (WHERE r.is_mens)          AS mens,
+                  count(v.id)                                            AS variants,
+                  count(v.id) FILTER (WHERE v.status = 'fetched')        AS fetched,
+                  count(v.id) FILTER (WHERE v.status = 'new')            AS pending,
+                  count(v.id) FILTER (WHERE v.status = 'skipped')        AS skipped,
+                  count(v.id) FILTER (WHERE v.status IN ('error','gone')) AS problems
+           FROM brand b LEFT JOIN reference r ON r.brand_id = b.id
+           LEFT JOIN variant v ON v.reference_id = r.id
+           GROUP BY b.name ORDER BY b.name"""
     ).fetchall()
-    for label, grp in itertools.groupby(rows, key=lambda r: r["label"]):
-        print(f"  {label:<17}", "  ".join(f"{r['status']}={r['n']}" for r in grp))
-    last = conn.execute("SELECT * FROM scrape_run ORDER BY id DESC LIMIT 5").fetchall()
-    print("\nrecent runs:")
-    for r in last:
-        print(f"  #{r['id']} {r['command']:<9} {r['started_at']:%Y-%m-%d %H:%M}  {r['stop_reason'] or 'running?'}  {r['stats'] or ''}")
+    print(f"{'brand':<10}{'refs':>6}{'mens':>6}{'pages':>7}{'fetched':>9}{'pending':>9}{'skipped':>9}{'problems':>10}")
+    for r in rows:
+        print(f"{r['name']:<10}{r['refs']:>6}{r['mens']:>6}{r['variants']:>7}{r['fetched']:>9}"
+              f"{r['pending']:>9}{r['skipped']:>9}{r['problems']:>10}")
+    print("\nmen's references with a value, by attribute:")
+    cov = conn.execute(
+        """SELECT b.name AS brand, a.label, a.sort,
+                  count(*) FILTER (WHERE e.status IN ('official','override','conflict')) AS have,
+                  count(*) AS total
+           FROM reference r JOIN brand b ON b.id = r.brand_id CROSS JOIN attribute a
+           LEFT JOIN reference_attribute_effective e ON e.reference_id = r.id AND e.attribute = a.name
+           WHERE r.is_mens GROUP BY b.name, a.label, a.sort ORDER BY a.sort, b.name"""
+    ).fetchall()
+    for label, grp in itertools.groupby(cov, key=lambda r: r["label"]):
+        print(f"  {label:<17}", "  ".join(f"{r['brand']} {r['have']}/{r['total']}" for r in grp))
+    today = conn.execute(
+        "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
+    ).fetchone()["n"]
+    print(f"\nrequests today: {today}")
+    print("recent runs:")
+    for r in conn.execute("SELECT * FROM scrape_run ORDER BY id DESC LIMIT 5"):
+        print(f"  #{r['id']} {r['command']:<9} {r['started_at']:%Y-%m-%d %H:%M}  {r['stop_reason'] or 'running?'}")
 
 
 def _rid(cfg, conn, args):
-    b = cfg.brand(args.brand or cfg.brands[0].slug)
-    rid = review.ref_id(conn, db.brand_id(conn, b.slug), args.ref)
-    if rid is None:
-        raise SystemExit(f"unknown reference {args.ref}")
-    return rid
+    brands = [cfg.brand(args.brand)] if args.brand else cfg.brands
+    for b in brands:
+        rid = review.ref_id(conn, pipeline.brand_id(conn, b.slug), args.ref)
+        if rid is not None:
+            return rid
+    raise SystemExit(f"unknown reference {args.ref}" + ("" if args.brand else " (try --brand)"))
 
 
 def cmd_show(cfg, conn, args):
@@ -173,6 +206,8 @@ def cmd_show(cfg, conn, args):
 def cmd_set(cfg, conn, args):
     rid = _rid(cfg, conn, args)
     review.set_override(conn, rid, args.attribute, args.value, args.note)
+    if args.attribute == "case_diameter_mm":
+        resolve(conn, _cutoffs(cfg), [rid])
     print(review.show(conn, rid))
 
 
@@ -183,14 +218,14 @@ def cmd_unset(cfg, conn, args):
 
 
 def cmd_review(cfg, conn, args):
-    b = cfg.brand(args.brand or cfg.brands[0].slug)
-    statuses = args.status.split(",")
+    ids = [pipeline.brand_id(conn, b.slug) for b in _brands(cfg, args)]
     attrs = args.attributes.split(",") if args.attributes else None
-    review.interactive(conn, db.brand_id(conn, b.slug), statuses, attrs)
+    review.interactive(conn, ids, args.mode, attrs)
 
 
 def cmd_export(cfg, conn, args):
-    rows = conn.execute("SELECT * FROM reference_spec ORDER BY brand, model, ref").fetchall()
+    view = "reference_spec" if args.all else "mens_spec"
+    rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref").fetchall()
     out = open(args.out, "w", newline="") if args.out else sys.stdout
     if rows:
         w = csv.DictWriter(out, fieldnames=list(rows[0].keys()))
@@ -204,29 +239,27 @@ def cmd_export(cfg, conn, args):
 # ---------------------------------------------------------------- entry point
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(prog="watchsize", description=__doc__)
+    p = argparse.ArgumentParser(prog="watchsize", description="Watch specs from official brand websites.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, fn, help_):
         sp = sub.add_parser(name, help=help_)
         sp.set_defaults(fn=fn)
-        sp.add_argument("--brand", help="brand slug from watchsize.toml (default: all / first)")
+        sp.add_argument("--brand", help="one brand slug (rolex, omega, tudor, longines); default: all")
         return sp
 
-    add("probe", cmd_probe, "3 requests to check Chrono24 answers this machine (run this first)")
-    add("init", cmd_init, "create/upgrade the watchsize schema and sync brands/models from config")
-    sp = add("discover", cmd_discover, "find reference numbers (seed pages, newest search results, catalog checks)")
-    sp.add_argument("--pages", type=int, help="newest search pages per model (default from config)")
-    sp.add_argument("--checks", type=int, help="max catalog lookups of unknown refs (default from config)")
-    sp.add_argument("--no-seeds", action="store_true", help="skip the model seed pages")
-    sp = add("sample", cmd_sample, "fetch US dealer listings for under-covered references")
-    sp.add_argument("--refs", help="comma-separated refs to sample (default: all that need it)")
-    sp.add_argument("--max-refs", type=int, help="stop after this many references")
-    add("update", cmd_update, "discover + sample + resolve (for the scheduled job)")
-    add("reparse", cmd_reparse, "re-run parsers over cached HTML (no network), then resolve")
-    add("resolve", cmd_resolve, "recompute resolved values from observations")
-    add("status", cmd_status, "counts, coverage by attribute, recent runs")
-    sp = add("show", cmd_show, "all attributes for one reference")
+    sp = add("init", cmd_init, "create/upgrade the watchsize schema and sync brands from watchsize.toml")
+    sp.add_argument("--reset", action="store_true", help="drop the watchsize schema first (asks to confirm)")
+    add("probe", cmd_probe, "a few requests per brand to check each site answers and parses")
+    add("discover", cmd_discover, "list every product page from sitemaps / catalog pages")
+    sp = add("fetch", cmd_fetch, "fetch product pages not yet fetched (one per reference by default)")
+    sp.add_argument("--limit", type=int, help="max product pages per brand this run")
+    sp = add("update", cmd_update, "discover + fetch + resolve (for the scheduled job)")
+    sp.add_argument("--limit", type=int, help="max product pages per brand this run")
+    add("reparse", cmd_reparse, "re-run parsers over cached pages (no network), then resolve")
+    add("resolve", cmd_resolve, "recompute values and the men's flag from stored observations")
+    add("status", cmd_status, "counts per brand, coverage per attribute, recent runs")
+    sp = add("show", cmd_show, "everything about one reference (case ref or full variant code)")
     sp.add_argument("ref")
     sp = add("set", cmd_set, "manually set a value (wins over scraped data)")
     sp.add_argument("ref")
@@ -236,11 +269,12 @@ def main(argv=None) -> int:
     sp = add("unset", cmd_unset, "remove a manual value")
     sp.add_argument("ref")
     sp.add_argument("attribute")
-    sp = add("review", cmd_review, "walk through disputed values interactively")
-    sp.add_argument("--status", default="disputed", help="comma-separated, e.g. disputed,single")
-    sp.add_argument("--attributes", help="comma-separated attribute names to limit to")
-    sp = add("export", cmd_export, "write the reference_spec view as CSV")
+    sp = add("review", cmd_review, "fill in missing values or settle conflicts interactively")
+    sp.add_argument("--mode", choices=["missing", "conflicts"], default="missing")
+    sp.add_argument("--attributes", help="comma-separated, e.g. thickness_mm,lug_width_mm")
+    sp = add("export", cmd_export, "CSV of men's references (--all for everything)")
     sp.add_argument("--out", help="file path (default: stdout)")
+    sp.add_argument("--all", action="store_true", help="include non-men's references")
 
     args = p.parse_args(argv)
     cfg = load_config()

@@ -1,7 +1,7 @@
 # watchsize configuration. Paths are relative to this file.
 
 [database]
-# No user/password: libpq uses your macOS user and local trust/peer auth.
+# No user/password: libpq uses your macOS user and local trust auth.
 # Override with the WATCHSIZE_DB environment variable.
 url = "postgresql://localhost:5432/projects"
 
@@ -10,37 +10,42 @@ cache_dir = "data/raw"           # gzipped HTML of every page fetched
 log_dir = "logs"
 
 [fetch]
-headless = true                  # hidden browser; set false to show a normal Chromium window
-# user_agent = "..."             # optional override of the default User-Agent
-min_delay_s = 8                  # jittered delay between requests
-max_delay_s = 18
-long_pause_every = 40            # every ~N requests take a longer break
-long_pause_s = [60, 180]
-daily_page_cap = 400             # hard cap on requests per calendar day (all runs combined)
+# How we identify ourselves. Plain and honest; add a contact if you like.
+user_agent = "watchsize/0.2 (personal research project)"
+min_delay_s = 4                  # jittered delay between requests (never less than a site's robots.txt Crawl-delay)
+max_delay_s = 8
+long_pause_every = 50            # every ~N requests take a longer break
+long_pause_s = [30, 90]
+daily_page_cap = 600             # hard cap on requests per calendar day, all brands combined
+respect_robots = true            # skip any URL the site's robots.txt disallows
 
-[sampling]
-target_dealers = 5               # stop sampling a reference once this many distinct dealers reported specs
-max_listing_fetches_per_ref = 10 # per sampling pass
-resample_after_days = 30         # retry references whose search came up short
-
-[discovery]
-search_pages_per_model = 3       # newest-first search result pages scanned per run (120 listings each)
-max_candidate_checks = 60        # catalog lookups for unknown reference numbers per run
+# One block per brand. `slug` must match a parser in src/watchsize/sources/.
+# Men's filter: Rolex publishes gender on its pages ("Man"); for the others a watch counts
+# as men's when its case diameter is at least mens_min_diameter_mm (36 mm matches where
+# Rolex itself draws the line: 36 = Man, 31 = Intermediate).
 
 [[brand]]
 slug = "rolex"
 name = "Rolex"
-c24_slug = "rolex"
-c24_manufacturer_id = 221
-# Catalog model names (as shown on Chrono24 reference pages) that are in scope.
-models = ["Datejust", "Datejust 31", "Datejust 36", "Datejust 41", "Datejust II"]
-# Model/collection pages whose reference links seed discovery.
-seed_pages = [
-    "/rolex/datejust--mod45.htm",
-    "/rolex/datejust-36--mod2787.htm",
-    "/rolex/datejust-41--mod3025.htm",
-    "/rolex/datejust-31--mod3023.htm",
-    "/rolex/datejust-ii--mod46.htm",
-]
-# Chrono24 model ids scanned (newest first) to spot new references.
-search_model_ids = [45, 46]
+skip_families = ["lady-datejust"]
+
+[[brand]]
+slug = "omega"
+name = "Omega"
+mens_min_diameter_mm = 36
+skip_families = ["ladymatic", "tresor"]
+
+[[brand]]
+slug = "tudor"
+name = "Tudor"
+mens_min_diameter_mm = 36
+skip_families = ["clair-de-rose"]
+
+[[brand]]
+slug = "longines"
+name = "Longines"
+mens_min_diameter_mm = 36
+
+# Blancpain: its site sits behind Akamai, which returns "Access Denied" to automated
+# requests (even a normal browser on the watch finder), and its robots rules refused our
+# fetcher. Left out on purpose.
