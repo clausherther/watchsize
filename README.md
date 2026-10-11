@@ -18,11 +18,12 @@ refused our fetcher.
 
 ## Setup (once)
 
-Works with Python 3.9+.
+Works with Python 3.9+. Uses the pyenv-virtualenv environment `watchsize`, which
+`.python-version` activates automatically when you `cd` into the folder.
 
 ```sh
 cd ~/dev/watchsize
-source .venv/bin/activate            # or create it: python -m venv .venv
+pyenv version                        # should say: watchsize
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 watchsize init --reset               # drops the old Chrono24-era schema, creates the new one (asks first)
@@ -39,9 +40,15 @@ watchsize show 126300                # one reference (case ref or full code like
 watchsize export --out mens.csv      # the men's dataset as CSV
 ```
 
-The first full `update` is roughly 600–900 requests. With the default 600/day cap it
-finishes on the second day; just run `watchsize update` again and it continues where it left off.
-To try one brand first: `watchsize update --brand omega --limit 20`.
+The four brands run **in parallel, one worker per site**: each site still gets one request at
+a time with the usual 4–8 s pause, so it's no harder on any site, but the run takes about as
+long as the biggest brand instead of all four added up (roughly 25–40 minutes for the first
+full run). `--sequential` runs them one after another instead; `parallel_brands = false` in
+`watchsize.toml` makes that the default. Ctrl-C stops all workers after their current request.
+
+The first full `update` is roughly 600–900 requests. With the default 600/day cap (shared by
+all workers) it finishes on the second day; run `watchsize update` again and it continues where
+it left off. To try one brand first: `watchsize update --brand omega --limit 20`.
 
 ## How it works
 
@@ -84,8 +91,8 @@ To try one brand first: `watchsize update --brand omega --limit 20`.
 
 * robots.txt is read for every site and honoured: disallowed URLs are skipped and any
   Crawl-delay is respected (Rolex asks for 2 s).
-* 4–8 s jittered delay between requests, a 30–90 s break every 50, and at most 600 requests
-  per day across all brands (`[fetch]` in `watchsize.toml`).
+* Per site: one request at a time, 4–8 s jittered delay between requests, a 30–90 s break
+  every 50. At most 600 requests per day across all brands (`[fetch]` in `watchsize.toml`).
 * Requests identify as `watchsize/0.2 (personal research project)`; change `user_agent` if
   you want to add a contact address.
 * If a site answers 403/429/503 or a bot-protection page, that brand stops for the run and the
@@ -95,7 +102,8 @@ To try one brand first: `watchsize update --brand omega --limit 20`.
 ## Scheduled updates (launchd)
 
 `launchd/com.watchsize.update.plist` runs `watchsize update` every Sunday at 02:17
-(the Mac must be awake). Run any command once by hand first so `logs/` exists.
+(the Mac must be awake), using the pyenv environment's `watchsize`
+(`~/.pyenv/versions/watchsize/bin/watchsize`). Run any command once by hand first so `logs/` exists.
 
 ```sh
 cp launchd/com.watchsize.update.plist ~/Library/LaunchAgents/

@@ -1,21 +1,26 @@
 """Discovery and fetching for official brand sites. Network access only through Fetcher.get()."""
 from __future__ import annotations
 
+import threading
+import traceback
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 from . import sources
 from .config import BrandConfig, Config
-from .fetch import Blocked, Fetcher, cache_read
+from .fetch import Blocked, DailyCapReached, Fetcher, Stopped, cache_read
 from .sources import Product, ProductLink
 
 
 @dataclass
 class Stats:
     counts: dict = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def inc(self, key: str, n: int = 1) -> None:
-        self.counts[key] = self.counts.get(key, 0) + n
+        with self._lock:
+            self.counts[key] = self.counts.get(key, 0) + n
 
 
 def brand_id(conn, slug: str) -> int:
@@ -184,6 +189,58 @@ def run_brands(cfg: Config, conn, fx: Fetcher, brands: list[BrandConfig], stats:
             blocked.append(b.slug)
             log(f"[{b.slug}] BLOCKED: {e}. Skipping {b.name} for this run; try again another day.")
     return blocked
+
+
+def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Stats, log,
+                 do_discover: bool, do_fetch: bool, limit: int | None = None,
+                 make_fetcher=None, connect=None) -> dict[str, str]:
+    """One worker per brand, each with its own HTTP session, DB connection and pacing, so every
+    site still sees one request at a time. The daily cap is shared (it is counted in the DB).
+    Returns {brand: outcome} where outcome is 'done', 'blocked', 'daily_cap', 'stopped' or 'error: ...'."""
+    from . import db as _db
+    from .fetch import make_fetcher as _mf
+
+    make_fetcher = make_fetcher or _mf
+    connect = connect or _db.connect
+    outcomes: dict[str, str] = {}
+    fetchers: list[Fetcher] = []
+
+    def worker(b: BrandConfig) -> None:
+        blog = lambda m: log(m if m.startswith("[") else f"[{b.slug}] {m.strip()}")
+        conn = connect(cfg)
+        try:
+            with make_fetcher(cfg, conn, run_id, blog) as fx:
+                fetchers.append(fx)
+                blocked = run_brands(cfg, conn, fx, [b], stats, blog, do_discover, do_fetch, limit)
+            outcomes[b.slug] = "blocked" if blocked else "done"
+        except DailyCapReached as e:
+            outcomes[b.slug] = "daily_cap"
+            blog(f"stopped: {e}")
+        except Stopped:
+            outcomes[b.slug] = "stopped"
+        except RuntimeError as e:                      # network / HTTP failure: one line is enough
+            outcomes[b.slug] = f"error: {e}"
+            blog(f"stopped on error: {e}")
+        except Exception as e:
+            outcomes[b.slug] = f"error: {e}"
+            blog(traceback.format_exc())
+        finally:
+            conn.close()
+
+    pool = ThreadPoolExecutor(max_workers=max(1, len(brands)), thread_name_prefix="watchsize")
+    futures = [pool.submit(worker, b) for b in brands]
+    try:
+        while not all(f.done() for f in futures):
+            wait(futures, timeout=0.5)
+    except KeyboardInterrupt:
+        log("interrupted: finishing the current request on each site, then stopping...")
+        for fx in fetchers:
+            fx.stop.set()
+        wait(futures)
+        raise
+    finally:
+        pool.shutdown(wait=True)
+    return outcomes
 
 
 # ====================================================================== offline re-parse

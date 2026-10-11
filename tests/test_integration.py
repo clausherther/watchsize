@@ -199,3 +199,59 @@ def test_daily_cap(env):
         fx.get(R + "/en-us/watches/datejust/m126300-0001", "product")
         with pytest.raises(DailyCapReached):
             fx.get(R + "/en-us/watches/datejust/m278240-0001", "product")
+
+
+def test_parallel_one_worker_per_site(env):
+    """All brands at once: same results as sequential, never two requests to one site at a time."""
+    import threading
+    import time as _time
+    cfg, conn = env
+    active, peak, lock = {}, {}, threading.Lock()
+
+    class Slow(FakeFetcher):
+        def _request(self, url):
+            host = url.split("/")[2]
+            with lock:
+                active[host] = active.get(host, 0) + 1
+                peak[host] = max(peak.get(host, 0), active[host])
+                peak["_all"] = max(peak.get("_all", 0), sum(active.values()))
+            _time.sleep(0.02)
+            try:
+                return super()._request(url)
+            finally:
+                with lock:
+                    active[host] -= 1
+
+    run_id = db.start_run(conn, "test", {})
+    stats = pipeline.Stats()
+    outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, stats, lambda m: None,
+                                     do_discover=True, do_fetch=True, make_fetcher=Slow)
+    resolve(conn, {b.slug: b.mens_min_diameter_mm for b in cfg.brands})
+    assert outcomes == {"rolex": "done", "omega": "done", "tudor": "done", "longines": "done"}
+    assert all(n == 1 for h, n in peak.items() if h != "_all")     # one request at a time per site
+    assert peak["_all"] > 1                                         # ...but sites in parallel
+    mens = {(r["brand"], r["ref"]) for r in conn.execute("SELECT brand, ref FROM mens_spec")}
+    assert mens == {("Rolex", "126300"), ("Omega", "210.30.42.20"), ("Tudor", "79360N"),
+                    ("Tudor", "9140G1A0U"), ("Longines", "L3.809.4")}
+    assert stats.counts["omega_products"] == 1 and stats.counts["tudor_products"] == 2
+
+
+def test_parallel_block_and_cap_are_per_brand(env):
+    cfg, conn = env
+
+    class Blocking(FakeFetcher):
+        blocked_hosts = ("omegawatches.com",)
+
+    run_id = db.start_run(conn, "test", {})
+    outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
+                                     do_discover=True, do_fetch=True, make_fetcher=Blocking)
+    assert outcomes["omega"] == "blocked"
+    assert {outcomes[b] for b in ("rolex", "tudor", "longines")} == {"done"}
+
+    cfg.fetch["daily_page_cap"] = conn.execute("SELECT count(*) AS n FROM page_fetch").fetchone()["n"]
+    for b in cfg.brands:
+        b.variants_per_reference = 2                                # create more work
+    run_id = db.start_run(conn, "test", {})
+    outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
+                                     do_discover=False, do_fetch=True, make_fetcher=FakeFetcher)
+    assert "daily_cap" in outcomes.values()

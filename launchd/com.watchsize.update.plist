@@ -6,7 +6,7 @@
     <string>com.watchsize.update</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Users/claus/dev/watchsize/.venv/bin/watchsize</string>
+        <string>/Users/claus/.pyenv/versions/watchsize/bin/watchsize</string>
         <string>update</string>
     </array>
     <key>WorkingDirectory</key>

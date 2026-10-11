@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import random
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +38,10 @@ class Blocked(Exception):
 
 class DailyCapReached(Exception):
     pass
+
+
+class Stopped(Exception):
+    """The run was interrupted (Ctrl-C) while this fetcher was working."""
 
 
 @dataclass
@@ -90,6 +95,7 @@ class Fetcher:
         self.count = 0
         self._last = 0.0
         self._robots: dict[str, RobotFileParser | None] = {}
+        self.stop = threading.Event()          # set from outside to end this fetcher's work early
 
     # -------------------------------------------------------------- backend hooks
     def _open(self) -> None:
@@ -131,8 +137,8 @@ class Fetcher:
             wait = random.uniform(*self.long_pause)
             self.log(f"  ...taking a {wait:.0f}s break")
         elapsed = time.monotonic() - self._last
-        if elapsed < wait:
-            time.sleep(wait - elapsed)
+        if elapsed < wait and self.stop.wait(wait - elapsed):
+            raise Stopped()
 
     # -------------------------------------------------------------- robots.txt
     @staticmethod
@@ -179,6 +185,8 @@ class Fetcher:
         return self._get(url, kind, check_robots=True)
 
     def _get(self, url: str, kind: str, check_robots: bool, allow_missing: bool = False) -> Page | None:
+        if self.stop.is_set():
+            raise Stopped()
         if check_robots and not self.allowed(url):
             self.log(f"  robots.txt disallows {url}; skipped")
             return None

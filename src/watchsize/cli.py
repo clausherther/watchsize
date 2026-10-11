@@ -5,12 +5,13 @@ import argparse
 import csv
 import itertools
 import sys
+import threading
 import time
 import traceback
 
 from . import db, pipeline, review, sources
 from .config import load_config
-from .fetch import Blocked, DailyCapReached, make_fetcher
+from .fetch import Blocked, make_fetcher
 from .resolve import resolve
 
 
@@ -19,12 +20,14 @@ class Logger:
         cfg.log_dir.mkdir(parents=True, exist_ok=True)
         self.path = cfg.log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.log"
         self.f = open(self.path, "a")
+        self._lock = threading.Lock()          # brands log from parallel workers
 
     def __call__(self, msg: str) -> None:
         line = f"{time.strftime('%H:%M:%S')} {msg}"
-        print(line, flush=True)
-        self.f.write(line + "\n")
-        self.f.flush()
+        with self._lock:
+            print(line, flush=True)
+            self.f.write(line + "\n")
+            self.f.flush()
 
 
 def _brands(cfg, args):
@@ -35,19 +38,36 @@ def _cutoffs(cfg):
     return {b.slug: b.mens_min_diameter_mm for b in cfg.brands}
 
 
-def _network_run(cfg, conn, name: str, args, body) -> int:
-    """Run body(fetcher, stats, log) and always record how the run ended."""
+def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) -> int:
+    """Run the brands (in parallel unless --sequential) and always record how the run ended."""
     log = Logger(cfg, name)
     run_id = db.start_run(conn, name, vars(args))
     stats = pipeline.Stats()
-    reason, code, blocked = "done", 0, []
+    brands = _brands(cfg, args)
+    limit = getattr(args, "limit", None)
+    parallel = not getattr(args, "sequential", False) and cfg.fetch.get("parallel_brands", True)
+    reason, code = "done", 0
     try:
-        with make_fetcher(cfg, conn, run_id, log) as fx:
-            log(f"run {run_id}: {fx.remaining_today()} requests left in today's budget")
-            blocked = body(fx, stats, log) or []
-    except DailyCapReached as e:
-        reason = "daily_cap"
-        log(f"stopped: {e}. Run again tomorrow to continue where it left off.")
+        cap = int(cfg.fetch.get("daily_page_cap", 600))
+        used = conn.execute(
+            "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
+        ).fetchone()["n"]
+        log(f"run {run_id}: {', '.join(b.slug for b in brands)} "
+            f"({'in parallel, one worker per site' if parallel else 'one after another'}); "
+            f"{max(0, cap - used)} requests left in today's budget")
+        if parallel:
+            outcomes = pipeline.run_parallel(cfg, brands, run_id, stats, log, do_discover, do_fetch, limit)
+        else:
+            outcomes = {}
+            for b in brands:
+                outcomes.update(pipeline.run_parallel(cfg, [b], run_id, stats, log, do_discover, do_fetch, limit))
+        bad = {k: v for k, v in outcomes.items() if v != "done"}
+        if bad:
+            reason = "; ".join(f"{k}: {v}" for k, v in bad.items())
+            if any(v.startswith("error") for v in bad.values()):
+                code = 1
+            if any(v == "daily_cap" for v in bad.values()):
+                log("daily request cap reached. Run again tomorrow to continue where it left off.")
     except KeyboardInterrupt:
         reason, code = "interrupted", 130
         log("interrupted")
@@ -55,12 +75,11 @@ def _network_run(cfg, conn, name: str, args, body) -> int:
         reason, code = f"error: {e}", 1
         log(traceback.format_exc())
     finally:
-        if blocked:
-            reason = f"{reason}; blocked: {', '.join(blocked)}"
         db.finish_run(conn, run_id, reason, stats.counts)
     log("resolving...")
     log(f"resolved: {resolve(conn, _cutoffs(cfg))}")
     log(f"stats: {stats.counts}")
+    log(f"run ended: {reason}")
     log(f"log: {log.path}")
     return code
 
@@ -125,19 +144,16 @@ def cmd_probe(cfg, conn, args):
 
 
 def cmd_discover(cfg, conn, args):
-    return _network_run(cfg, conn, "discover", args, lambda fx, s, log: pipeline.run_brands(
-        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=True, do_fetch=False))
+    return _network_run(cfg, conn, "discover", args, do_discover=True, do_fetch=False)
 
 
 def cmd_fetch(cfg, conn, args):
-    return _network_run(cfg, conn, "fetch", args, lambda fx, s, log: pipeline.run_brands(
-        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=False, do_fetch=True, limit=args.limit))
+    return _network_run(cfg, conn, "fetch", args, do_discover=False, do_fetch=True)
 
 
 def cmd_update(cfg, conn, args):
     """Everything a scheduled run needs: discover new watches, fetch them, resolve."""
-    return _network_run(cfg, conn, "update", args, lambda fx, s, log: pipeline.run_brands(
-        cfg, conn, fx, _brands(cfg, args), s, log, do_discover=True, do_fetch=True, limit=args.limit))
+    return _network_run(cfg, conn, "update", args, do_discover=True, do_fetch=True)
 
 
 def cmd_reparse(cfg, conn, args):
@@ -251,11 +267,14 @@ def main(argv=None) -> int:
     sp = add("init", cmd_init, "create/upgrade the watchsize schema and sync brands from watchsize.toml")
     sp.add_argument("--reset", action="store_true", help="drop the watchsize schema first (asks to confirm)")
     add("probe", cmd_probe, "a few requests per brand to check each site answers and parses")
-    add("discover", cmd_discover, "list every product page from sitemaps / catalog pages")
+    sp = add("discover", cmd_discover, "list every product page from sitemaps / catalog pages")
+    sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     sp = add("fetch", cmd_fetch, "fetch product pages not yet fetched (one per reference by default)")
     sp.add_argument("--limit", type=int, help="max product pages per brand this run")
+    sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     sp = add("update", cmd_update, "discover + fetch + resolve (for the scheduled job)")
     sp.add_argument("--limit", type=int, help="max product pages per brand this run")
+    sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     add("reparse", cmd_reparse, "re-run parsers over cached pages (no network), then resolve")
     add("resolve", cmd_resolve, "recompute values and the men's flag from stored observations")
     add("status", cmd_status, "counts per brand, coverage per attribute, recent runs")
