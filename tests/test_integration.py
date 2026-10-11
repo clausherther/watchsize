@@ -59,28 +59,21 @@ ROUTES = {
 }
 
 
-class FakePage:
-    def __init__(self):
-        self.requests = []
+class FakeFetcher(Fetcher):
+    """Real Fetcher logic (pacing, budget, cache, challenge detection) over canned pages."""
 
-    def evaluate(self, js, url):
+    def _open(self):
+        self.requests = []
+        self.min_delay = self.max_delay = 0
+
+    def _request(self, url):
         self.requests.append(url)
         for pat, html in ROUTES.items():
             if re.search(pat, url):
                 status = 403 if pat == "challenge" else 200
-                return {"status": status, "url": url, "text": html}
+                return status, url, html
         # Chrono24 redirects unknown reference pages to the brand index
-        return {"status": 200, "url": "https://www.chrono24.com/rolex/index.htm", "text": "<html>index</html>"}
-
-
-class FakeFetcher(Fetcher):
-    def __enter__(self):
-        self._page = FakePage()
-        self.min_delay = self.max_delay = 0
-        return self
-
-    def __exit__(self, *a):
-        pass
+        return 200, "https://www.chrono24.com/rolex/index.htm", "<html>index</html>"
 
 
 @pytest.fixture()
@@ -117,7 +110,7 @@ def test_full_pipeline(env):
 
         pipeline.sample(cfg, conn, fx, brand, stats)
         # Never asked for suffixed refs (those trip Cloudflare)
-        assert not any(re.search(r"ref-\d+-\d{4}", u) for u in fx._page.requests)
+        assert not any(re.search(r"ref-\d+-\d{4}", u) for u in fx.requests)
 
     st = {r["id"]: r["status"] for r in conn.execute("SELECT id, status FROM listing")}
     assert st[1005] == "gone" and st[1006] == "skipped" and st[1001] == "fetched"
@@ -166,12 +159,12 @@ def test_challenge_stops_run(env):
         with pytest.raises(Blocked):
             fx.get("/challenge", "catalog")
     outcomes = [r["outcome"] for r in conn.execute("SELECT outcome FROM page_fetch ORDER BY id")]
-    assert outcomes == ["ok", "challenge"]
+    assert outcomes == ["ok", "ok", "challenge"]   # home page, ref page, challenge
 
 
 def test_daily_cap(env):
     cfg, conn, brand = env
-    cfg.fetch["daily_page_cap"] = 2
+    cfg.fetch["daily_page_cap"] = 3                  # home page + 2
     run = db.start_run(conn, "test", {})
     from watchsize.fetch import DailyCapReached
     with FakeFetcher(cfg, conn, run, log=lambda m: None) as fx:

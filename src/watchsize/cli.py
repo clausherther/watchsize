@@ -10,7 +10,7 @@ import traceback
 
 from . import db, pipeline, review
 from .config import load_config
-from .fetch import Blocked, DailyCapReached, Fetcher
+from .fetch import Blocked, DailyCapReached, make_fetcher
 from .resolve import resolve
 
 
@@ -38,7 +38,7 @@ def _network_run(cfg, conn, name: str, args, body) -> int:
     stats = pipeline.Stats()
     reason, code = "done", 0
     try:
-        with Fetcher(cfg, conn, run_id, log) as fx:
+        with make_fetcher(cfg, conn, run_id, log) as fx:
             log(f"run {run_id}: {fx.remaining_today()} requests left in today's budget")
             body(fx, stats, log)
     except Blocked as e:
@@ -64,6 +64,36 @@ def _network_run(cfg, conn, name: str, args, body) -> int:
 
 
 # ---------------------------------------------------------------- commands
+
+def cmd_probe(cfg, conn, args):
+    """Three requests to see whether Chrono24 answers this machine with the configured backend."""
+    run_id = db.start_run(conn, "probe", vars(args))
+    backend = cfg.fetch.get("backend", "http")
+    print(f"backend: {backend}")
+    reason = "done"
+    try:
+        with make_fetcher(cfg, conn, run_id, print) as fx:
+            print("  home page            OK")
+            fx.min_delay, fx.max_delay = 3, 6
+            pg = fx.get("/rolex/ref-126300.htm", "catalog")
+            ok = "Reference number" in pg.html
+            print(f"  reference page       HTTP {pg.status}, spec table {'found' if ok else 'MISSING'}")
+            pg = fx.get(pipeline._search_url(cfg.brands[0], query="126300", pageSize=60), "search")
+            n = len(pipeline.parse_search(pg.html, cfg.brands[0].c24_slug).hits)
+            print(f"  search page          HTTP {pg.status}, {n} listings found")
+        print("Looks good: the scraper can run with this backend.")
+    except Blocked as e:
+        reason = "challenge"
+        print(f"  BLOCKED: {e}")
+        print("Chrono24 refused this client. Set  backend = \"browser\"  in watchsize.toml "
+              "(and pip install -e '.[browser]'), or wait and retry later.")
+    except Exception as e:
+        reason = f"error: {e}"
+        print(f"  ERROR: {e}")
+    finally:
+        db.finish_run(conn, run_id, reason, {})
+    return 0 if reason == "done" else 2
+
 
 def cmd_init(cfg, conn, args):
     applied = db.migrate(conn)
@@ -186,6 +216,7 @@ def main(argv=None) -> int:
         sp.add_argument("--brand", help="brand slug from watchsize.toml (default: all / first)")
         return sp
 
+    add("probe", cmd_probe, "3 requests to check Chrono24 answers this machine (run this first)")
     add("init", cmd_init, "create/upgrade the watchsize schema and sync brands/models from config")
     sp = add("discover", cmd_discover, "find reference numbers (seed pages, newest search results, catalog checks)")
     sp.add_argument("--pages", type=int, help="newest search pages per model (default from config)")

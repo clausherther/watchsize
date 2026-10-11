@@ -1,14 +1,17 @@
-"""Polite page fetching through a real, visible Chrome window.
+"""Polite page fetching.
 
-How it works: Playwright opens Chrome with a persistent profile, loads the Chrono24
-home page once like a normal visitor, and then requests further pages with the page's
-own fetch() -- same cookies, same browser, no image/script rendering per page.
+Two interchangeable backends, chosen with `[fetch] backend` in watchsize.toml:
 
-Safety rails (none of these are optional):
+  * "http" (default): plain HTTPS with httpx. One session with a cookie jar, ordinary
+    browser-like Accept headers, HTTP/2. No browser involved.
+  * "browser": Playwright drives a visible Chrome window and requests pages with the
+    page's own fetch(). Optional fallback (`pip install -e '.[browser]'`).
+
+Safety rails shared by both (none are optional):
   * jittered delay between every request, plus a longer break every N requests
   * a hard daily request cap across all runs (counted in page_fetch)
   * any challenge / 403 / 429 / 503 raises Blocked and the run stops immediately.
-    We never try to solve or get around a challenge.
+    We never try to solve, spoof or get around a challenge.
 """
 from __future__ import annotations
 
@@ -24,13 +27,6 @@ import psycopg
 from .config import Config
 
 BASE = "https://www.chrono24.com"
-
-_FETCH_JS = """
-async (url) => {
-  const r = await fetch(url, {credentials: 'include', redirect: 'follow'});
-  return {status: r.status, url: r.url, text: await r.text()};
-}
-"""
 
 # Note: normal Chrono24 pages also contain '/cdn-cgi/challenge-platform/...' (Cloudflare's
 # background script) near the end, so that string must NOT be used as a marker.
@@ -87,6 +83,8 @@ def cache_read(cache_dir: Path, rel: str) -> str:
 
 
 class Fetcher:
+    """Pacing, budget, caching and challenge handling. Subclasses supply _open/_close/_request."""
+
     def __init__(self, cfg: Config, conn: psycopg.Connection, run_id: int, log=print):
         self.cfg = cfg
         self.conn = conn
@@ -100,45 +98,30 @@ class Fetcher:
         self.daily_cap = int(f.get("daily_page_cap", 400))
         self.count = 0
         self._last = 0.0
-        self._pw = self._ctx = self._page = None
+
+    # -------------------------------------------------------------- backend hooks
+    def _open(self) -> None:
+        pass
+
+    def _close(self) -> None:
+        pass
+
+    def _request(self, url: str) -> tuple[int, str, str]:
+        """Return (status, final_url, html). Raise on network failure."""
+        raise NotImplementedError
 
     # -------------------------------------------------------------- lifecycle
     def __enter__(self) -> "Fetcher":
-        from playwright.sync_api import sync_playwright
-
-        self.cfg.browser_profile.mkdir(parents=True, exist_ok=True)
-        self._pw = sync_playwright().start()
-        kwargs = dict(
-            user_data_dir=str(self.cfg.browser_profile),
-            headless=bool(self.cfg.fetch.get("headless", False)),
-            viewport={"width": 1280, "height": 900},
-            locale="en-US",
-            timezone_id="America/Los_Angeles",
-        )
-        if channel := self.cfg.fetch.get("browser_channel", "chrome"):
-            kwargs["channel"] = channel
-        self._ctx = self._pw.chromium.launch_persistent_context(**kwargs)
-        self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
-        self._warm_up()
+        self._open()
+        try:
+            self.get("/", "model")   # land on the home page first, like a visitor would
+        except Exception:
+            self._close()
+            raise
         return self
 
     def __exit__(self, *exc) -> None:
-        try:
-            if self._ctx:
-                self._ctx.close()
-        finally:
-            if self._pw:
-                self._pw.stop()
-
-    def _warm_up(self) -> None:
-        self._check_budget()
-        self._page.goto(BASE + "/", wait_until="domcontentloaded", timeout=60000)
-        self._page.wait_for_timeout(random.uniform(3000, 6000))
-        html = self._page.content()
-        self._record("model", BASE + "/", self._page.url, 200, "ok", None)
-        if looks_like_challenge(200, html):
-            raise Blocked("challenge on the home page; try again later (or another day)")
-        self._last = time.monotonic()
+        self._close()
 
     # -------------------------------------------------------------- budget/pacing
     def fetched_today(self) -> int:
@@ -154,6 +137,8 @@ class Fetcher:
             raise DailyCapReached(f"daily cap of {self.daily_cap} requests reached")
 
     def _pace(self) -> None:
+        if not self._last:          # first request of the run
+            return
         wait = random.uniform(self.min_delay, self.max_delay)
         if self.count and self.count % self.long_every == 0:
             wait = random.uniform(*self.long_pause)
@@ -182,24 +167,112 @@ class Fetcher:
         self._check_budget()
         self._pace()
         try:
-            res = self._page.evaluate(_FETCH_JS, url)
-        except Exception as e:  # network error inside the page
+            status, final_url, html = self._request(url)
+        except Exception as e:
             self._last = time.monotonic()
             self._record(kind, url, None, None, "error", None)
             raise RuntimeError(f"fetch failed for {url}: {e}") from e
         self._last = time.monotonic()
         self.count += 1
-        status, final_url, html = res["status"], res["url"], res["text"]
 
         if looks_like_challenge(status, html):
             self._record(kind, url, final_url, status, "challenge", html)
             raise Blocked(f"HTTP {status} / challenge page at {url}")
 
         outcome = "ok"
-        if status == 404 or status == 410:
+        if status in (404, 410):
             outcome = "not_found"
         elif status >= 400:
             self._record(kind, url, final_url, status, "error", html)
             raise RuntimeError(f"HTTP {status} at {url}")
         fid = self._record(kind, url, final_url, status, outcome, html)
         return Page(fid, url, final_url, status, outcome, html)
+
+
+# ====================================================================== backends
+
+DEFAULT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+class HttpFetcher(Fetcher):
+    """Plain HTTPS via httpx: one keep-alive session, cookies kept for the run."""
+
+    def _open(self) -> None:
+        import httpx
+
+        headers = dict(DEFAULT_HEADERS)
+        if ua := self.cfg.fetch.get("user_agent"):
+            headers["User-Agent"] = ua
+        self._client = httpx.Client(
+            headers=headers,
+            http2=True,
+            follow_redirects=True,
+            timeout=httpx.Timeout(30.0, connect=15.0),
+        )
+
+    def _close(self) -> None:
+        if getattr(self, "_client", None):
+            self._client.close()
+
+    def _request(self, url: str) -> tuple[int, str, str]:
+        headers = {}
+        if self._last:   # after the first page, behave like in-site navigation
+            headers["Referer"] = BASE + "/"
+        r = self._client.get(url, headers=headers)
+        return r.status_code, str(r.url), r.text
+
+
+class BrowserFetcher(Fetcher):
+    """Visible Chrome via Playwright; requests go through the page's own fetch()."""
+
+    _JS = """
+    async (url) => {
+      const r = await fetch(url, {credentials: 'include', redirect: 'follow'});
+      return {status: r.status, url: r.url, text: await r.text()};
+    }
+    """
+
+    def _open(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError as e:
+            raise SystemExit("browser backend needs Playwright: pip install -e '.[browser]'") from e
+        self.cfg.browser_profile.mkdir(parents=True, exist_ok=True)
+        self._pw = sync_playwright().start()
+        kwargs = dict(
+            user_data_dir=str(self.cfg.browser_profile),
+            headless=bool(self.cfg.fetch.get("headless", False)),
+            viewport={"width": 1280, "height": 900},
+            locale="en-US",
+        )
+        if channel := self.cfg.fetch.get("browser_channel", "chrome"):
+            kwargs["channel"] = channel
+        self._ctx = self._pw.chromium.launch_persistent_context(**kwargs)
+        self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
+        self._page.goto(BASE + "/", wait_until="domcontentloaded", timeout=60000)
+
+    def _close(self) -> None:
+        try:
+            if getattr(self, "_ctx", None):
+                self._ctx.close()
+        finally:
+            if getattr(self, "_pw", None):
+                self._pw.stop()
+
+    def _request(self, url: str) -> tuple[int, str, str]:
+        res = self._page.evaluate(self._JS, url)
+        return res["status"], res["url"], res["text"]
+
+
+def make_fetcher(cfg: Config, conn, run_id: int, log=print) -> Fetcher:
+    backend = cfg.fetch.get("backend", "http")
+    if backend == "http":
+        return HttpFetcher(cfg, conn, run_id, log)
+    if backend == "browser":
+        return BrowserFetcher(cfg, conn, run_id, log)
+    raise SystemExit(f"unknown fetch backend {backend!r} (use 'http' or 'browser')")

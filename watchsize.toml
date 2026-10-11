@@ -11,8 +11,10 @@ browser_profile = "data/browser-profile"
 log_dir = "logs"
 
 [fetch]
-browser_channel = "chrome"       # use the installed Google Chrome; "" = Playwright's Chromium
-headless = false                 # a visible window is much less likely to be challenged
+backend = "http"                 # "http" = plain httpx (default); "browser" = Chrome via Playwright
+# user_agent = "..."             # optional override of the default browser-like User-Agent
+browser_channel = "chrome"       # browser backend only: installed Google Chrome
+headless = false                 # browser backend only
 min_delay_s = 8                  # jittered delay between requests
 max_delay_s = 18
 long_pause_every = 40            # every ~N requests take a longer break
