@@ -9,11 +9,12 @@ Pilot scope: Rolex Datejust family (see `watchsize.toml`).
 
 ## Setup (once)
 
+Needs Python 3.11+.
+
 ```sh
 cd ~/dev/watchsize
-uv venv && uv pip install -e '.[dev]'
-source .venv/bin/activate
-playwright install chrome      # skip if Google Chrome is already installed
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[dev]'
 watchsize init                 # creates the watchsize schema, syncs brands/models from watchsize.toml
 pytest -q                      # unit tests (integration tests need WATCHSIZE_TEST_DB, see below)
 ```
@@ -21,14 +22,13 @@ pytest -q                      # unit tests (integration tests need WATCHSIZE_TE
 ## First run
 
 ```sh
+watchsize probe                # 3 requests: does Chrono24 answer plain HTTP from this machine?
 watchsize discover             # find Datejust references (~60–120 requests)
 watchsize status
 watchsize sample --max-refs 10 # fetch listings for 10 references first and look at the results
 watchsize show 126300
 watchsize sample               # then the rest; stops at the daily cap and continues next run
 ```
-
-A Chrome window opens and stays visible while it runs. Leave it alone; closing it ends the run.
 
 ## Everyday commands
 
@@ -65,7 +65,7 @@ the dealer uses the "41 x 48 mm" diameter format.
 
 * One request every 8–18 s with jitter, plus a 1–3 min break every 40 requests.
 * Hard cap of 400 requests per calendar day across all runs (`daily_page_cap`).
-* Uses your installed Chrome with its own profile in `data/browser-profile`.
+* Plain HTTPS with httpx (HTTP/2, one cookie session per run, ordinary Accept headers).
 * **If Chrono24 serves a challenge page or a 403/429, the run stops immediately**
   (`stop_reason = 'challenge'`). Don't retry right away; leave it for several hours or
   until the next day. The scraper never tries to solve or bypass a challenge.
@@ -86,7 +86,7 @@ reference normalizer in `src/watchsize/refs.py`. Otherwise generic cleanup is us
 ## Scheduled updates (launchd)
 
 `launchd/com.watchsize.update.plist` runs `watchsize update` every Sunday at 02:17.
-The Mac must be awake and logged in, because the run opens a Chrome window.
+The Mac must be awake.
 
 ```sh
 cp launchd/com.watchsize.update.plist ~/Library/LaunchAgents/
@@ -107,7 +107,7 @@ views `reference_attribute_effective` and **`reference_spec`** (one row per refe
 ```sh
 pytest -q                                                             # parsers, normalizer, resolver
 createdb watchsize_test
-WATCHSIZE_TEST_DB=postgresql://localhost:5432/watchsize_test pytest -q  # + end-to-end with a fake browser
+WATCHSIZE_TEST_DB=postgresql://localhost:5432/watchsize_test pytest -q  # + end-to-end with a fake HTTP client
 ```
 The integration test drops and recreates the `watchsize` schema, so it refuses to run
 unless the database name contains "test".

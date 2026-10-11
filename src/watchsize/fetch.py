@@ -1,13 +1,7 @@
-"""Polite page fetching.
+"""Polite page fetching over plain HTTPS (httpx): one session with a cookie jar,
+ordinary browser-like Accept headers, HTTP/2. No browser involved.
 
-Two interchangeable backends, chosen with `[fetch] backend` in watchsize.toml:
-
-  * "http" (default): plain HTTPS with httpx. One session with a cookie jar, ordinary
-    browser-like Accept headers, HTTP/2. No browser involved.
-  * "browser": Playwright drives a visible Chrome window and requests pages with the
-    page's own fetch(). Optional fallback (`pip install -e '.[browser]'`).
-
-Safety rails shared by both (none are optional):
+Safety rails (none are optional):
   * jittered delay between every request, plus a longer break every N requests
   * a hard daily request cap across all runs (counted in page_fetch)
   * any challenge / 403 / 429 / 503 raises Blocked and the run stops immediately.
@@ -227,52 +221,5 @@ class HttpFetcher(Fetcher):
         return r.status_code, str(r.url), r.text
 
 
-class BrowserFetcher(Fetcher):
-    """Visible Chrome via Playwright; requests go through the page's own fetch()."""
-
-    _JS = """
-    async (url) => {
-      const r = await fetch(url, {credentials: 'include', redirect: 'follow'});
-      return {status: r.status, url: r.url, text: await r.text()};
-    }
-    """
-
-    def _open(self) -> None:
-        try:
-            from playwright.sync_api import sync_playwright
-        except ImportError as e:
-            raise SystemExit("browser backend needs Playwright: pip install -e '.[browser]'") from e
-        self.cfg.browser_profile.mkdir(parents=True, exist_ok=True)
-        self._pw = sync_playwright().start()
-        kwargs = dict(
-            user_data_dir=str(self.cfg.browser_profile),
-            headless=bool(self.cfg.fetch.get("headless", False)),
-            viewport={"width": 1280, "height": 900},
-            locale="en-US",
-        )
-        if channel := self.cfg.fetch.get("browser_channel", "chrome"):
-            kwargs["channel"] = channel
-        self._ctx = self._pw.chromium.launch_persistent_context(**kwargs)
-        self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
-        self._page.goto(BASE + "/", wait_until="domcontentloaded", timeout=60000)
-
-    def _close(self) -> None:
-        try:
-            if getattr(self, "_ctx", None):
-                self._ctx.close()
-        finally:
-            if getattr(self, "_pw", None):
-                self._pw.stop()
-
-    def _request(self, url: str) -> tuple[int, str, str]:
-        res = self._page.evaluate(self._JS, url)
-        return res["status"], res["url"], res["text"]
-
-
 def make_fetcher(cfg: Config, conn, run_id: int, log=print) -> Fetcher:
-    backend = cfg.fetch.get("backend", "http")
-    if backend == "http":
-        return HttpFetcher(cfg, conn, run_id, log)
-    if backend == "browser":
-        return BrowserFetcher(cfg, conn, run_id, log)
-    raise SystemExit(f"unknown fetch backend {backend!r} (use 'http' or 'browser')")
+    return HttpFetcher(cfg, conn, run_id, log)

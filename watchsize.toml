@@ -7,14 +7,10 @@ url = "postgresql://localhost:5432/projects"
 
 [paths]
 cache_dir = "data/raw"           # gzipped HTML of every page fetched
-browser_profile = "data/browser-profile"
 log_dir = "logs"
 
 [fetch]
-backend = "http"                 # "http" = plain httpx (default); "browser" = Chrome via Playwright
-# user_agent = "..."             # optional override of the default browser-like User-Agent
-browser_channel = "chrome"       # browser backend only: installed Google Chrome
-headless = false                 # browser backend only
+# user_agent = "..."             # optional override of the default User-Agent
 min_delay_s = 8                  # jittered delay between requests
 max_delay_s = 18
 long_pause_every = 40            # every ~N requests take a longer break

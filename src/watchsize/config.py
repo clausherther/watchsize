@@ -22,7 +22,6 @@ class Config:
     root: Path
     db_url: str
     cache_dir: Path
-    browser_profile: Path
     log_dir: Path
     fetch: dict
     sampling: dict
@@ -56,7 +55,6 @@ def load_config(path: Path | None = None) -> Config:
         root=root,
         db_url=os.environ.get("WATCHSIZE_DB") or raw["database"]["url"],
         cache_dir=root / paths.get("cache_dir", "data/raw"),
-        browser_profile=root / paths.get("browser_profile", "data/browser-profile"),
         log_dir=root / paths.get("log_dir", "logs"),
         fetch=raw.get("fetch", {}),
         sampling=raw.get("sampling", {}),

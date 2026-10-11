@@ -1,4 +1,4 @@
-"""End-to-end pipeline test against a real Postgres, with a fake browser serving fixture pages.
+"""End-to-end pipeline test against a real Postgres, with a fake HTTP client serving fixture pages.
 
 Runs only when WATCHSIZE_TEST_DB points at a database whose name contains 'test'
 (it drops and recreates the watchsize schema there).
@@ -83,7 +83,7 @@ def env(tmp_path):
     brand = BrandConfig(slug="rolex", name="Rolex", c24_slug="rolex", c24_manufacturer_id=221,
                         models=["Datejust"], seed_pages=[], search_model_ids=[45])
     cfg = Config(root=tmp_path, db_url=TEST_DB, cache_dir=tmp_path / "raw",
-                 browser_profile=tmp_path / "profile", log_dir=tmp_path / "logs",
+log_dir=tmp_path / "logs",
                  fetch={"daily_page_cap": 100, "long_pause_every": 1000},
                  sampling={"target_dealers": 4, "max_listing_fetches_per_ref": 10},
                  discovery={"search_pages_per_model": 1, "max_candidate_checks": 20}, brands=[brand])

@@ -12,7 +12,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-browser = ["playwright>=1.45"]   # only for backend = "browser"
 
 [project.scripts]
 watchsize = "watchsize.cli:main"
