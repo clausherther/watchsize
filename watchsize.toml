@@ -23,7 +23,8 @@ respect_robots = false            # skip any URL the site's robots.txt disallows
 # One block per brand. `slug` must match a parser in src/watchsize/sources/.
 # Men's filter: Rolex publishes gender on its pages ("Man"); for the others a watch counts
 # as men's when its case diameter is at least mens_min_diameter_mm (36 mm matches where
-# Rolex itself draws the line: 36 = Man, 31 = Intermediate).
+# Rolex itself draws the line: 36 = Man, 31 = Intermediate), or, for rectangular cases
+# (Reverso, Santos, Tank) with no diameter, when its length is at least mens_min_length_mm (33).
 
 [[brand]]
 slug = "rolex"
@@ -47,6 +48,27 @@ slug = "longines"
 name = "Longines"
 mens_min_diameter_mm = 36
 
+[[brand]]
+slug = "jlc"
+name = "Jaeger-LeCoultre"
+mens_min_diameter_mm = 36
+mens_min_length_mm = 33
+skip_families = ["rendez-vous"]  # JLC's women's line
+
+[[brand]]
+slug = "breitling"
+name = "Breitling"
+mens_min_diameter_mm = 36
+
+[[brand]]
+slug = "cartier"
+name = "Cartier"
+mens_min_diameter_mm = 36
+mens_min_length_mm = 33
+# Note: cartier.com refused plain HTTP clients in testing; `watchsize probe` shows whether it
+# works from your machine. If blocked, set enabled = false.
+
+# TAG Heuer: product pages are behind an Akamai bot-manager challenge. Left out on purpose.
 # Blancpain: its site sits behind Akamai, which returns "Access Denied" to automated
 # requests (even a normal browser on the watch finder), and its robots rules refused our
 # fetcher. Left out on purpose.

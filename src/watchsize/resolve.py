@@ -6,7 +6,9 @@
     none      no page states it (e.g. Rolex thickness) -- fill in with `watchsize set`
   * Overrides (watchsize set) always win; they live in override_* and survive re-resolving.
   * is_mens: the brand's own gender label if it publishes one ('men' -> yes; 'women' or
-    'intermediate' -> no); otherwise case diameter >= the brand's mens_min_diameter_mm.
+    'intermediate' -> no); otherwise case diameter >= the brand's mens_min_diameter_mm, or for
+    rectangular cases (no diameter) case length >= mens_min_length_mm. References whose pages were
+    all skipped by the men's pre-filter (women's family, small size) are not men's.
 """
 from __future__ import annotations
 
@@ -38,14 +40,21 @@ def pick(values: list, kind: str, tol: float):
     return winner, n, [{"value": next(v for v in values if _norm(v) == k), "pages": c} for k, c in cnt.most_common()]
 
 
-def resolve(conn, mens_cutoff: dict[str, float] | None = None, reference_ids: list[int] | None = None) -> dict:
-    mens_cutoff = mens_cutoff or {}
+def resolve(conn, mens_cutoff: dict | None = None, reference_ids: list[int] | None = None) -> dict:
+    """mens_cutoff: {brand slug: diameter_mm} or {brand slug: (diameter_mm, length_mm)}."""
+    cut = {}
+    for slug, v in (mens_cutoff or {}).items():
+        cut[slug] = tuple(v) if isinstance(v, (tuple, list)) else (v, 33.0)
     attrs = {r["name"]: r for r in conn.execute("SELECT * FROM attribute")}
     where, params = "", {}
     if reference_ids:
         where, params = "WHERE r.id = ANY(%(ids)s)", {"ids": reference_ids}
     refs = conn.execute(
-        f"SELECT r.id, r.gender, b.slug FROM reference r JOIN brand b ON b.id = r.brand_id {where}", params
+        f"""SELECT r.id, r.gender, b.slug,
+                   -- every product page was skipped by the men's pre-filter (women's family, small size)
+                   (SELECT bool_and(v.status = 'skipped' AND coalesce(v.skip_reason, '') <> 'robots.txt')
+                      FROM variant v WHERE v.reference_id = r.id) AS prefiltered
+            FROM reference r JOIN brand b ON b.id = r.brand_id {where}""", params
     ).fetchall()
     ids = [r["id"] for r in refs]
 
@@ -64,7 +73,7 @@ def resolve(conn, mens_cutoff: dict[str, float] | None = None, reference_ids: li
     summary = Counter()
     for r in refs:
         rid = r["id"]
-        diameter = None
+        diameter = length = None
         for name, a in attrs.items():
             vals = by_key.get((rid, name), [])
             kind, tol = a["kind"], float(a["tolerance"] or 0)
@@ -76,6 +85,8 @@ def resolve(conn, mens_cutoff: dict[str, float] | None = None, reference_ids: li
                     cands = None
             if name == "case_diameter_mm":
                 diameter = value
+            elif name == "case_length_mm":
+                length = value
             conn.execute(
                 """INSERT INTO reference_attribute
                      (reference_id, attribute, value_num, value_text, status, n_pages, n_agree, candidates, resolved_at)
@@ -91,20 +102,29 @@ def resolve(conn, mens_cutoff: dict[str, float] | None = None, reference_ids: li
             )
             summary[status] += 1
 
-        # an override of the diameter counts for the men's decision too
-        ov = conn.execute(
-            "SELECT override_num FROM reference_attribute WHERE reference_id=%s AND attribute='case_diameter_mm'",
+        # overrides of the size count for the men's decision too
+        for ov in conn.execute(
+            """SELECT attribute, override_num FROM reference_attribute
+               WHERE reference_id=%s AND attribute IN ('case_diameter_mm','case_length_mm')
+                 AND override_num IS NOT NULL""",
             (rid,),
-        ).fetchone()
-        if ov and ov["override_num"] is not None:
-            diameter = float(ov["override_num"])
+        ):
+            if ov["attribute"] == "case_diameter_mm":
+                diameter = float(ov["override_num"])
+            else:
+                length = float(ov["override_num"])
+        min_d, min_l = cut.get(r["slug"], (36.0, 33.0))
         g = r["gender"]
         if g == "men":
             is_mens = True
         elif g in ("women", "intermediate"):
             is_mens = False
         elif diameter is not None:
-            is_mens = float(diameter) >= mens_cutoff.get(r["slug"], 36.0)
+            is_mens = float(diameter) >= min_d
+        elif length is not None:
+            is_mens = float(length) >= min_l
+        elif r["prefiltered"]:
+            is_mens = False
         else:
             is_mens = None
         conn.execute("UPDATE reference SET is_mens = %s WHERE id = %s", (is_mens, rid))

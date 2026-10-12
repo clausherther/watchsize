@@ -67,9 +67,9 @@ def store_product(conn, b_id: int, variant_id: int, fetch_id: int, p: Product) -
     ref_id = conn.execute("SELECT reference_id FROM variant WHERE id = %s", (variant_id,)).fetchone()["reference_id"]
     conn.execute(
         """UPDATE reference SET title = COALESCE(%s, title), gender = COALESCE(%s, gender),
-                                family = COALESCE(family, %s)
+                                family = COALESCE(family, %s), discontinued = COALESCE(%s, discontinued)
            WHERE id = %s""",
-        (p.title, p.gender, p.family, ref_id),
+        (p.title, p.gender, p.family, p.discontinued, ref_id),
     )
     conn.execute("DELETE FROM observation WHERE fetch_id = %s", (fetch_id,))
     for attr, (vnum, vtext, raw) in p.specs.items():

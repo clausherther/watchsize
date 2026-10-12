@@ -11,10 +11,19 @@ database. The view **`mens_spec`** is the men's-watch dataset.
 | Omega | omegawatches.com (catalog pages) | diameter, thickness, lug-to-lug, lug width, weight | diameter ≥ 36 mm |
 | Tudor | tudorwatch.com (sitemap + collection pages) | diameter, thickness, lug width | diameter ≥ 36 mm |
 | Longines | longines.com (sitemap) | diameter, thickness, lug-to-lug, lug width, weight | Longines' label if set, else ≥ 36 mm |
+| Jaeger-LeCoultre | jaeger-lecoultre.com (US sitemap, includes discontinued) | diameter or width × length (Reverso: length = lug-to-lug), thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
+| Breitling | breitling.com (US sitemap) | diameter, thickness, lug width | ≥ 36 mm |
+| Cartier | cartier.com (UK sitemap; no US one) | diameter or width × length, thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
 
-**Blancpain is not included.** Its site is behind Akamai, which answers automated requests
-(and even a normal browser on its watch finder) with "Access Denied", and its robots rules
-refused our fetcher.
+Rectangular cases (Reverso, Santos, Tank) have no diameter; they get `case_width_mm` and
+`case_length_mm` instead, and count as men's by length (`mens_min_length_mm`, 33 by default).
+JLC also lists discontinued ("out of collection") references; they're kept, with
+`discontinued = true` in the views.
+
+**Not included:** Blancpain (Akamai "Access Denied" to automated requests, even a normal
+browser on its watch finder) and TAG Heuer (Akamai bot challenge on product pages).
+**Cartier** refused plain HTTP clients when tested from Anthropic's network; `watchsize probe`
+shows whether it works from yours. If it's blocked, set `enabled = false` in its `[[brand]]` block.
 
 ## Setup (once)
 
@@ -98,6 +107,9 @@ and **`mens_spec`** (men's only). Any number can be traced back to the page and 
   | Omega | 210.30.42.20.01.001 | 210.30.42.20 (line, material, size, movement; dial and variant dropped) |
   | Tudor | 79360N-0024 | 79360N |
   | Longines | L3.809.4.93.9 | L3.809.4 (dial and strap dropped) |
+  | Jaeger-LeCoultre | Q4142520 | Q4142520 (each reference is its own) |
+  | Breitling | AB0137211B1P1 | AB0137211 (dial and strap codes dropped) |
+  | Cartier | W2SA0033 | W2SA0033 (each reference is its own) |
 
 * **Fetching** takes one product page per reference (`variants_per_reference` in the config
   if you want more as a cross-check). If that page is gone, the next variant is used.
@@ -107,8 +119,9 @@ and **`mens_spec`** (men's only). Any number can be traced back to the page and 
   disagree (most common value used, others kept); `none` = the brand doesn't publish it.
   Manual values (`watchsize set`) always win and survive re-resolving.
 * **Men's**: the brand's own label when it gives one; otherwise case diameter ≥
-  `mens_min_diameter_mm` (36 mm by default, where Rolex itself draws the line). Change it per
-  brand in `watchsize.toml` and run `watchsize resolve`.
+  `mens_min_diameter_mm` (36 mm by default, where Rolex itself draws the line), or for
+  rectangular cases case length ≥ `mens_min_length_mm` (33 mm). Change either per brand in
+  `watchsize.toml` and run `watchsize resolve`.
 
 ## Everyday commands
 

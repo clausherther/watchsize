@@ -17,6 +17,7 @@ class BrandConfig:
     enabled: bool = True
     variants_per_reference: int = 1             # product pages fetched per case-level reference
     mens_min_diameter_mm: float = 36.0          # used when the brand doesn't publish gender
+    mens_min_length_mm: float = 33.0            # same, for rectangular cases (no diameter)
     skip_families: list[str] = field(default_factory=list)   # e.g. women's-only collections
 
 

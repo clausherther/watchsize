@@ -35,7 +35,7 @@ def _brands(cfg, args):
 
 
 def _cutoffs(cfg):
-    return {b.slug: b.mens_min_diameter_mm for b in cfg.brands}
+    return {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm) for b in cfg.brands}
 
 
 def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) -> int:
@@ -182,9 +182,9 @@ def cmd_status(cfg, conn, args):
            LEFT JOIN variant v ON v.reference_id = r.id
            GROUP BY b.name ORDER BY b.name"""
     ).fetchall()
-    print(f"{'brand':<10}{'refs':>6}{'mens':>6}{'pages':>7}{'fetched':>9}{'pending':>9}{'skipped':>9}{'problems':>10}")
+    print(f"{'brand':<18}{'refs':>6}{'mens':>6}{'pages':>7}{'fetched':>9}{'pending':>9}{'skipped':>9}{'problems':>10}")
     for r in rows:
-        print(f"{r['name']:<10}{r['refs']:>6}{r['mens']:>6}{r['variants']:>7}{r['fetched']:>9}"
+        print(f"{r['name']:<18}{r['refs']:>6}{r['mens']:>6}{r['variants']:>7}{r['fetched']:>9}"
               f"{r['pending']:>9}{r['skipped']:>9}{r['problems']:>10}")
     print("\nmen's references with a value, by attribute:")
     cov = conn.execute(
@@ -222,7 +222,7 @@ def cmd_show(cfg, conn, args):
 def cmd_set(cfg, conn, args):
     rid = _rid(cfg, conn, args)
     review.set_override(conn, rid, args.attribute, args.value, args.note)
-    if args.attribute == "case_diameter_mm":
+    if args.attribute in ("case_diameter_mm", "case_length_mm"):
         resolve(conn, _cutoffs(cfg), [rid])
     print(review.show(conn, rid))
 

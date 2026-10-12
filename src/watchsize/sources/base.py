@@ -31,6 +31,7 @@ class Product:
     gender: str | None                                   # 'men' | 'women' | 'intermediate' | 'unisex' | None
     specs: dict[str, Spec] = field(default_factory=dict)
     related: list[ProductLink] = field(default_factory=list)   # other products linked from the page
+    discontinued: bool | None = None                           # brand says no longer in the collection
 
 
 class Source:

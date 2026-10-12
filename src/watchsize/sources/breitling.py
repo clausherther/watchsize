@@ -1,0 +1,90 @@
+"""breitling.com
+
+Discovery: /us-en/sitemap.xml lists every watch page,
+  https://www.breitling.com/us-en/watches/<collection>/<model>/<reference>/
+Reference AB0137211B1P1: the last four characters are dial (B1) and strap/bracelet (P1), so
+the case-level reference is AB0137211 (material, model, version).
+
+Product page "Technical data": sections of
+  <div data-test-id="Section"><p data-test-id="SectionTitle">Dimensions</p>
+    <div data-test-id="NameValueWrapper-0"><p data-test-id="Name-0">Diameter</p>
+      <div data-test-id="ValueBox-0"><p data-test-id="Value-0">46 mm</p></div></div> ...
+Dimensions: Diameter, Thickness, Lug width (in-between lug). No lug-to-lug, no gender.
+"""
+from __future__ import annotations
+
+import re
+
+from bs4 import BeautifulSoup
+
+from .. import values as V
+from .base import Listing, Product, ProductLink, Source, put_num, put_text
+
+BASE = "https://www.breitling.com"
+_PRODUCT = re.compile(r"^https://www\.breitling\.com/us-en/watches/([a-z0-9-]+)/([a-z0-9-]+)/([A-Z0-9]{9,16})/?$")
+
+
+class Breitling(Source):
+    slug = "breitling"
+    name = "Breitling"
+
+    def start_urls(self):
+        return [BASE + "/us-en/sitemap.xml"]
+
+    def link_for(self, url):
+        m = _PRODUCT.match(url)
+        if not m:
+            return None
+        ref = m.group(3)
+        return ProductLink(url=url, variant_ref=ref, case_ref=ref[:-4], family=m.group(1))
+
+    def parse_listing(self, url, body):
+        out = Listing()
+        for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body):
+            if link := self.link_for(loc):
+                out.products.append(link)
+        return out
+
+    def parse_product(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return None
+        soup = BeautifulSoup(html, "lxml")
+        rows: dict[str, dict[str, str]] = {}
+        for sec in soup.find_all(attrs={"data-test-id": "Section"}):
+            t = sec.find(attrs={"data-test-id": "SectionTitle"})
+            title = V.clean(t.get_text(" ")) if t else ""
+            d = rows.setdefault(title, {})
+            for w in sec.find_all(attrs={"data-test-id": re.compile(r"^NameValueWrapper-")}):
+                n = w.find(attrs={"data-test-id": re.compile(r"^Name-")})
+                v = w.find(attrs={"data-test-id": re.compile(r"^Value-")})
+                if n and v:
+                    key, val = V.clean(n.get_text(" ")), V.clean(v.get_text(" "))
+                    if key and val and key not in d:
+                        d[key] = val
+        dims, case, mv = rows.get("Dimensions", {}), rows.get("Case", {}), rows.get("Movement", {})
+        if not dims and not case:
+            return None
+
+        specs: dict = {}
+        put_num(specs, "case_diameter_mm", V.diameter(dims.get("Diameter")), dims.get("Diameter"))
+        put_num(specs, "thickness_mm", V.thickness(dims.get("Thickness")), dims.get("Thickness"))
+        lw = next((v for k, v in dims.items() if k.lower().startswith("lug width")), None)
+        put_num(specs, "lug_width_mm", V.lug_width(lw), lw)
+        if "Height" in dims or "Width" in dims:            # non-round cases
+            put_num(specs, "case_length_mm", V.lug_to_lug(dims.get("Height")), dims.get("Height"))
+            put_num(specs, "case_width_mm", V.diameter(dims.get("Width")), dims.get("Width"))
+        put_num(specs, "water_resistance_m", V.water_resistance_m(case.get("Water resistance")), case.get("Water resistance"))
+        put_text(specs, "case_material", case.get("Case material"), case.get("Case material"))
+        put_text(specs, "bezel", case.get("Bezel"), case.get("Bezel"))
+        put_text(specs, "crystal", case.get("Crystal"), case.get("Crystal"))
+        put_num(specs, "power_reserve_h", V.power_reserve_h(mv.get("Power reserve")), mv.get("Power reserve"))
+        cal = mv.get("Caliber")
+        put_text(specs, "caliber", V.clean(re.sub(r"\(.*?\)", "", cal)) if cal else None, cal)
+        put_text(specs, "movement", mv.get("Movement"), mv.get("Movement"))
+
+        title = None
+        if soup.title and soup.title.string:
+            title = V.clean(soup.title.string.split("|")[0].replace(f" - {link.variant_ref}", ""))
+        return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
+                       family=link.family, gender=None, specs=specs)

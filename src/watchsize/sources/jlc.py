@@ -1,0 +1,121 @@
+"""jaeger-lecoultre.com
+
+Discovery: /us-en/sitemap.xml lists every watch page, current and discontinued,
+  https://www.jaeger-lecoultre.com/us-en/watches/<family>/[<line>/]<slug>-q<reference>
+(robots.txt disallows */*.html; watch pages don't end in .html.)
+Each JLC reference (Q4142520, Q397846J) is its own case-level reference.
+
+Product page:
+  #product-accordion-tab-feature: <div data-tooltip-key=...><h3>Case</h3></div><div>lines</div>
+      "Pink gold 750/1000 (18 carats)" / "Diameter: 40 mm" / "Thickness: 10.95mm"
+      rectangular: "Dimensions (L x W): 45.6 x 27.4 mm, L : Lug to lug"
+    then "Water resistance" -> "5 bar"
+  #product-accordion-tab-movement: <h5>Jaeger-LeCoultre Caliber 866</h5>, then label/value
+    pairs (MOVEMENT TYPE, Thickness = *movement* thickness, ignored, Power reserve ...)
+  [data-cy=product-tags] contains "Out of collection" for discontinued references.
+JLC publishes no lug width and no gender on the page.
+"""
+from __future__ import annotations
+
+import re
+
+from bs4 import BeautifulSoup
+
+from .. import values as V
+from .base import Listing, Product, ProductLink, Source, put_num, put_text
+
+BASE = "https://www.jaeger-lecoultre.com"
+_PRODUCT = re.compile(
+    r"^https://www\.jaeger-lecoultre\.com/us-en/watches/([a-z0-9-]+)/(?:[a-z0-9-]+/)*[a-z0-9-]+-q(\d{6,7}[a-z]?)/?$",
+    re.I,
+)
+
+
+def _lines(el) -> list[str]:
+    for br in el.find_all("br"):
+        br.replace_with("\n")
+    return [l for l in (V.clean(x) for x in el.get_text().split("\n")) if l]
+
+
+def _pairs(container) -> dict[str, str]:
+    """<div data-tooltip-key><h3|h5>Label</h3></div><div>value</div> -> {label: value}."""
+    out: dict[str, str] = {}
+    if container is None:
+        return out
+    for lab in container.find_all("div", attrs={"data-tooltip-key": True}):
+        h = lab.find(["h3", "h5"])
+        val = lab.find_next_sibling("div")
+        if h and val is not None:
+            key = V.clean(h.get_text(" "))
+            if key and key not in out:
+                out[key] = "\n".join(_lines(val))
+    return out
+
+
+class JaegerLeCoultre(Source):
+    slug = "jlc"
+    name = "Jaeger-LeCoultre"
+
+    def start_urls(self):
+        return [BASE + "/us-en/sitemap.xml"]
+
+    def link_for(self, url):
+        m = _PRODUCT.match(url)
+        if not m:
+            return None
+        ref = "Q" + m.group(2).upper()
+        return ProductLink(url=url.rstrip("/"), variant_ref=ref, case_ref=ref, family=m.group(1).lower())
+
+    def parse_listing(self, url, body):
+        out = Listing()
+        for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body):
+            if link := self.link_for(loc):
+                out.products.append(link)
+        return out
+
+    def parse_product(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return None
+        soup = BeautifulSoup(html, "lxml")
+        feat = _pairs(soup.find(id="product-accordion-tab-feature"))
+        mv_el = soup.find(id="product-accordion-tab-movement")
+        mv = _pairs(mv_el)
+        if not feat and not mv:
+            return None
+
+        specs: dict = {}
+        case_lines = feat.get("Case", "").split("\n") if feat.get("Case") else []
+        case_text = "\n".join(case_lines)
+        m = re.search(r"Diameter:\s*([^\n]+)", case_text, re.I)
+        put_num(specs, "case_diameter_mm", V.diameter(m.group(1)) if m else None, m.group(0) if m else None)
+        m = re.search(r"Dimensions[^:]*:\s*([^\n]+)", case_text, re.I)
+        if m:
+            w, l = V.rect(m.group(1))
+            put_num(specs, "case_width_mm", w, m.group(0))
+            put_num(specs, "case_length_mm", l, m.group(0))
+            if l is not None and re.search(r"lug to lug", m.group(1), re.I):
+                put_num(specs, "lug_to_lug_mm", l, m.group(0))
+        m = re.search(r"Thickness:\s*([\d.,]+\s*mm)", case_text, re.I)       # case thickness only
+        put_num(specs, "thickness_mm", V.thickness(m.group(1)) if m else None, m.group(0) if m else None)
+        if case_lines and not re.match(r"(Diameter|Dimensions|Thickness)", case_lines[0], re.I):
+            put_text(specs, "case_material", case_lines[0], case_lines[0])
+        wr = feat.get("Water resistance")
+        put_num(specs, "water_resistance_m", V.water_resistance_m(wr), wr)
+
+        cal_h = mv_el.find("h5", recursive=True) if mv_el else None
+        cal = V.clean(cal_h.get_text(" ")) if cal_h else None
+        put_text(specs, "caliber", V.caliber(cal), cal)
+        mt = next((v for k, v in mv.items() if k.lower() == "movement type"), None)
+        put_text(specs, "movement", mt, mt)
+        pr = mv.get("Power reserve")
+        put_num(specs, "power_reserve_h", V.power_reserve_h(pr), pr)
+
+        title = None
+        h1 = soup.find("h1")
+        if h1:
+            title = V.clean(" ".join(_lines(h1)))
+        tags = [V.clean(li.get_text(" ")) for li in soup.select('[data-cy="product-tags"] li')]
+        discontinued = any(t and "out of collection" in t.lower() for t in tags)
+        return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
+                       family=link.family, gender=None, specs=specs, discontinued=discontinued)

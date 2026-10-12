@@ -29,6 +29,8 @@ _BLOCK_MARKERS = (
     "cf-turnstile",
     "errors.edgesuite.net",                          # Akamai "Access Denied"
     "<title>Access Denied</title>",
+    "sec-if-cpt-container",                          # Akamai bot-manager challenge (served as HTTP 200)
+    "scf-akamai-protected-by",
 )
 
 

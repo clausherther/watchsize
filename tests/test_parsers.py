@@ -145,3 +145,90 @@ def test_longines_product():
                              read("longines_l5-255-4-71-6.html"))
     assert lady.gender == "women" and specs(lady)["case_diameter_mm"] == 23.3
     assert "thickness_mm" not in lady.specs and specs(lady)["water_resistance_m"] == 30
+
+
+# ------------------------------------------------------------------ rectangular sizes, Akamai
+
+@pytest.mark.parametrize("text,expected", [
+    ("45.6 x 27.4 mm, L : Lug to lug", (27.4, 45.6)), ("27 mm x 34.5 mm", (27, 34.5)),
+    ("34.5 mm x 27.0 mm", (27, 34.5)), ("41 mm", (None, None)), ("", (None, None)),
+])
+def test_rect(text, expected):
+    assert V.rect(text) == expected
+
+
+def test_akamai_challenge_detected_even_with_200():
+    assert looks_blocked(200, read("akamai_challenge.html"))
+
+
+# ------------------------------------------------------------------ Jaeger-LeCoultre
+
+def test_jlc_sitemap():
+    links = SOURCES["jlc"].parse_listing("x", read("jlc_sitemap.xml")).products
+    assert [(l.variant_ref, l.family) for l in links] == [("Q4142520", "master-control"), ("Q397846J", "reverso")]
+
+
+def test_jlc_round():
+    url = "https://www.jaeger-lecoultre.com/us-en/watches/master-control/master-control-calendar-pink-gold-q4142520"
+    p = SOURCES["jlc"].parse_product(url, read("jlc_q4142520.html"))
+    assert p.title == "Master Control Calendar" and p.discontinued is False
+    assert specs(p) == {
+        "case_diameter_mm": 40, "thickness_mm": 10.95, "case_material": "Pink gold 750/1000 (18 carats)",
+        "water_resistance_m": 50, "caliber": "866", "movement": "Automatic winding", "power_reserve_h": 70,
+    }                                   # movement thickness (6.15 mm) must not be taken as case thickness
+
+
+def test_jlc_reverso():
+    url = ("https://www.jaeger-lecoultre.com/us-en/watches/reverso/reverso-tribute/"
+           "reverso-tribute-monoface-small-seconds-burgundy-red-stainless-steel-q397846j")
+    p = SOURCES["jlc"].parse_product(url, read("jlc_q397846j.html"))
+    s = specs(p)
+    assert p.variant_ref == "Q397846J" and p.discontinued is True
+    assert "case_diameter_mm" not in s
+    assert s["case_width_mm"] == 27.4 and s["case_length_mm"] == 45.6 and s["lug_to_lug_mm"] == 45.6
+    assert s["thickness_mm"] == 8.5 and s["water_resistance_m"] == 30 and s["power_reserve_h"] == 42
+    assert s["caliber"] == "822" and s["movement"] == "Manual winding"
+
+
+# ------------------------------------------------------------------ Breitling
+
+def test_breitling_sitemap():
+    links = SOURCES["breitling"].parse_listing("x", read("breitling_sitemap.xml")).products
+    assert [(l.variant_ref, l.case_ref, l.family) for l in links] == [
+        ("AB0137211B1P1", "AB0137211", "navitimer"), ("AB0137211C1A1", "AB0137211", "navitimer"),
+        ("A77310101A1A1", "A77310101", "chronomat")]
+
+
+def test_breitling_product():
+    url = "https://www.breitling.com/us-en/watches/navitimer/navitimer-b01-chronograph-46-my22/AB0137211B1P1/"
+    p = SOURCES["breitling"].parse_product(url, read("breitling_AB0137211B1P1.html"))
+    assert p.title == "Navitimer B01 Chronograph 46" and p.case_ref == "AB0137211"
+    assert specs(p) == {
+        "case_diameter_mm": 46, "thickness_mm": 13.95, "lug_width_mm": 24, "water_resistance_m": 30,
+        "case_material": "Stainless steel", "bezel": "Bidirectional, slide rule",
+        "crystal": "Cambered sapphire, glareproofed both sides", "power_reserve_h": 70,
+        "caliber": "Breitling 01", "movement": "Self-winding mechanical",
+    }                                   # the 99 mm decoy outside the Dimensions section is ignored
+
+
+# ------------------------------------------------------------------ Cartier
+
+def test_cartier_sitemap():
+    links = SOURCES["cartier"].parse_listing("x", read("cartier_sitemap.xml")).products
+    assert [(l.variant_ref, l.family) for l in links] == [("W2SA0033", "santos-de-cartier"), ("WGBB0049", "ballon-de-cartier")]
+
+
+def test_cartier_rectangular_and_round():
+    src = SOURCES["cartier"]
+    santos = src.parse_product("https://www.cartier.com/en-gb/watches/collections/santos-de-cartier/"
+                               "santos-de-cartier-watch-CRW2SA0033", read("cartier_CRW2SA0033.html"))
+    s = specs(santos)
+    assert santos.title == "Santos de Cartier watch, small model W2SA0033"
+    assert s["case_width_mm"] == 27 and s["case_length_mm"] == 34.5 and s["thickness_mm"] == 7.08
+    assert s["water_resistance_m"] == 30 and s["movement"] == "Quartz movement" and "case_diameter_mm" not in s
+    ballon = src.parse_product("https://www.cartier.com/en-gb/watches/collections/ballon-de-cartier/"
+                               "ballon-bleu-de-cartier-watch-CRWGBB0049", read("cartier_CRWGBB0049.html"))
+    b = specs(ballon)
+    assert ballon.title == "Ballon Bleu de Cartier watch, 42 mm WGBB0049"
+    assert b["case_diameter_mm"] == 42.1 and b["thickness_mm"] == 13 and b["power_reserve_h"] == 40
+    assert b["case_material"] == "Rose gold" and "case_length_mm" not in b

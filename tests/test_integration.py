@@ -139,6 +139,12 @@ def test_end_to_end(env):
     mens = {(r["brand"], r["ref"]) for r in conn.execute("SELECT brand, ref FROM mens_spec")}
     assert mens == {("Rolex", "126300"), ("Omega", "210.30.42.20"), ("Tudor", "79360N"),
                     ("Tudor", "9140G1A0U"), ("Longines", "L3.809.4")}
+    # never fetched because the men's pre-filter skipped them -> not men's (rather than unknown)
+    assert spec[("Rolex", "279135RBR")]["is_mens"] is False
+    assert spec[("Omega", "220.10.34.20")]["is_mens"] is False
+    assert spec[("Tudor", "35200")]["is_mens"] is False
+    # pages that simply went missing stay unknown
+    assert spec[("Rolex", "124060")]["is_mens"] is None
 
     # manual values win and survive re-resolving; lookups work by variant code too
     rid = review.ref_id(conn, pipeline.brand_id(conn, "rolex"), "m126300-0001")

@@ -41,6 +41,20 @@ def diameter(text: str | None) -> float | None:
     return mm(text, 15, 60)
 
 
+def rect(text: str | None) -> tuple[float | None, float | None]:
+    """'45.6 x 27.4 mm' / '27 mm x 34.5 mm' -> (width, length): the smaller is the width."""
+    if not text:
+        return None, None
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*mm", text, re.I)
+    if not m:
+        return None, None
+    a, b = _num(m.group(1)), _num(m.group(2))
+    w, l = min(a, b), max(a, b)
+    if not (12 <= w <= 60 and 15 <= l <= 75):
+        return None, None
+    return round(w, 2), round(l, 2)
+
+
 def thickness(text: str | None) -> float | None:
     return mm(text, 2, 30)
 
