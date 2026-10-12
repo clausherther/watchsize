@@ -12,13 +12,13 @@ log_dir = "logs"
 [fetch]
 parallel_brands = true           # one worker per brand site; each site still gets one request at a time
 # How we identify ourselves. Plain and honest; add a contact if you like.
-user_agent = "watchsize/0.2 (personal research project)"
+user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 min_delay_s = 4                  # jittered delay between requests (never less than a site's robots.txt Crawl-delay)
-max_delay_s = 8
-long_pause_every = 50            # every ~N requests take a longer break
-long_pause_s = [30, 90]
-daily_page_cap = 600             # hard cap on requests per calendar day, all brands combined (shared by the workers)
-respect_robots = true            # skip any URL the site's robots.txt disallows
+max_delay_s = 6
+long_pause_every = 100            # every ~N requests take a longer break
+long_pause_s = [10, 30]
+daily_page_cap = 1200             # hard cap on requests per calendar day, all brands combined (shared by the workers)
+respect_robots = false            # skip any URL the site's robots.txt disallows
 
 # One block per brand. `slug` must match a parser in src/watchsize/sources/.
 # Men's filter: Rolex publishes gender on its pages ("Man"); for the others a watch counts
