@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import db, pipeline, review, sources
+from . import db, pipeline, review, sources, ui
 from .config import load_config
 from .fetch import Blocked, make_fetcher
 from .resolve import resolve
@@ -21,11 +21,15 @@ class Logger:
         self.path = cfg.log_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}.log"
         self.f = open(self.path, "a")
         self._lock = threading.Lock()          # brands log from parallel workers
+        self.screen = None                     # LiveProgress while bars are shown
 
     def __call__(self, msg: str) -> None:
         line = f"{time.strftime('%H:%M:%S')} {msg}"
         with self._lock:
-            print(line, flush=True)
+            if self.screen is not None:
+                self.screen.print(line)        # above the progress bars
+            else:
+                print(line, flush=True)
             self.f.write(line + "\n")
             self.f.flush()
 
@@ -56,14 +60,24 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
         log(f"run {run_id}: {', '.join(b.slug for b in brands)} "
             f"({'in parallel, one worker per site' if parallel else 'one after another'}); "
             f"{max(0, cap - used)} requests left in today's budget")
-        if parallel:
-            outcomes = pipeline.run_parallel(cfg, brands, run_id, stats, log, do_discover, do_fetch, limit,
-                                             progress_every_s=every)
-        else:
-            outcomes = {}
-            for b in brands:
-                outcomes.update(pipeline.run_parallel(cfg, [b], run_id, stats, log, do_discover, do_fetch,
-                                                      limit, progress_every_s=every))
+        live = ui.use_live(getattr(args, "plain", False))
+        progress = ui.LiveProgress(brands) if live else None
+        try:
+            if progress:
+                progress.__enter__()
+                log.screen = progress
+            if parallel:
+                outcomes = pipeline.run_parallel(cfg, brands, run_id, stats, log, do_discover, do_fetch, limit,
+                                                 progress_every_s=every, progress=progress)
+            else:
+                outcomes = {}
+                for b in brands:
+                    outcomes.update(pipeline.run_parallel(cfg, [b], run_id, stats, log, do_discover, do_fetch,
+                                                          limit, progress_every_s=every, progress=progress))
+        finally:
+            if progress:
+                log.screen = None
+                progress.__exit__(None, None, None)
         bad = {k: v for k, v in outcomes.items() if v != "done"}
         if bad:
             reason = "; ".join(f"{k}: {v}" for k, v in bad.items())
@@ -272,12 +286,15 @@ def main(argv=None) -> int:
     add("probe", cmd_probe, "a few requests per brand to check each site answers and parses")
     sp = add("discover", cmd_discover, "list every product page from sitemaps / catalog pages")
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
+    sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")
     sp = add("fetch", cmd_fetch, "fetch product pages not yet fetched (one per reference by default)")
     sp.add_argument("--limit", type=int, help="max product pages per brand this run")
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
+    sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")
     sp = add("update", cmd_update, "discover + fetch + resolve (for the scheduled job)")
     sp.add_argument("--limit", type=int, help="max product pages per brand this run")
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
+    sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")
     add("reparse", cmd_reparse, "re-run parsers over cached pages (no network), then resolve")
     add("resolve", cmd_resolve, "recompute values and the men's flag from stored observations")
     add("status", cmd_status, "counts per brand, coverage per attribute, recent runs")

@@ -30,11 +30,17 @@ def _dur(sec: float) -> str:
 
 
 class Progress:
-    """Where each brand is, for the periodic progress line. Thread-safe."""
+    """Where each brand is, for the periodic progress line. Thread-safe.
+    watchsize.ui.LiveProgress subclasses this to draw live per-brand progress bars."""
+
+    live = False          # True when bars are drawn, so per-step log lines can be skipped
 
     def __init__(self):
         self._lock = threading.Lock()
         self._s: dict[str, dict] = {}
+
+    def finish(self, slug: str, outcome: str, summary: str, processed: int = 0) -> None:
+        self.set(slug, "done" if outcome == "done" else outcome.split(":")[0])
 
     def set(self, slug: str, phase: str, done: int = 0, total: int | None = None) -> None:
         with self._lock:
@@ -146,7 +152,8 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
     queue, seen = deque(src.start_urls()), set()
     new = total = 0
     progress.set(b.slug, "discovery")
-    log(f"[{b.slug}] discovering product pages...")
+    if not progress.live:
+        log(f"[{b.slug}] discovering product pages...")
     while queue and len(seen) < max_pages:
         url = queue.popleft()
         if url in seen:
@@ -208,7 +215,7 @@ def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats,
             _fetch_one(conn, fx, src, b, b_id, v, stats, log)
             done += 1
             progress.step(b.slug)
-            if i % 25 == 0 and i < len(todo):
+            if not progress.live and i % 25 == 0 and i < len(todo):
                 log(f"[{b.slug}] {i}/{len(todo)} fetched {progress.eta(b.slug)}".rstrip())
     if done == 0:
         log(f"[{b.slug}] nothing new to fetch")
@@ -255,7 +262,8 @@ def run_brands(cfg: Config, conn, fx: Fetcher, brands: list[BrandConfig], stats:
 
 def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Stats, log,
                  do_discover: bool, do_fetch: bool, limit: int | None = None,
-                 make_fetcher=None, connect=None, progress_every_s: float = 30) -> dict[str, str]:
+                 make_fetcher=None, connect=None, progress_every_s: float = 30,
+                 progress: Progress | None = None) -> dict[str, str]:
     """One worker per brand, each with its own HTTP session, DB connection and pacing, so every
     site still sees one request at a time. The daily cap is shared (it is counted in the DB).
     Returns {brand: outcome} where outcome is 'done', 'blocked', 'daily_cap', 'stopped' or 'error: ...'."""
@@ -266,7 +274,9 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
     connect = connect or _db.connect
     outcomes: dict[str, str] = {}
     fetchers: list[Fetcher] = []
-    progress = Progress()
+    progress = progress or Progress()
+    if progress.live:
+        progress_every_s = 0          # the bars replace the periodic summary line
 
     def worker(b: BrandConfig) -> None:
         blog = lambda m: log(m if m.startswith("[") else f"[{b.slug}] {m.strip()}")
@@ -292,10 +302,12 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
             conn.close()
             c = stats.counts
             outcome = outcomes.get(b.slug, "stopped")
-            progress.set(b.slug, "done" if outcome == "done" else outcome.split(":")[0])
-            blog(f"finished ({outcome}) after {progress.elapsed(b.slug)}: "
-                 f"{c.get(b.slug + '_products', 0)} pages read, {c.get(b.slug + '_new_variants', 0)} new, "
-                 f"{c.get(b.slug + '_gone', 0)} gone, {c.get(b.slug + '_parse_errors', 0)} unparsed")
+            summary = (f"{c.get(b.slug + '_products', 0)} read, {c.get(b.slug + '_new_variants', 0)} new, "
+                       f"{c.get(b.slug + '_gone', 0)} gone, {c.get(b.slug + '_parse_errors', 0)} unparsed")
+            elapsed = progress.elapsed(b.slug)
+            processed = sum(c.get(f"{b.slug}_{k}", 0) for k in ("products", "gone", "parse_errors"))
+            progress.finish(b.slug, outcome, f"{summary} in {elapsed}", processed)
+            blog(f"finished ({outcome}) after {elapsed}: {summary}")
 
     pool = ThreadPoolExecutor(max_workers=max(1, len(brands)), thread_name_prefix="watchsize")
     futures = [pool.submit(worker, b) for b in brands]
