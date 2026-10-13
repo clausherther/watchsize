@@ -47,6 +47,7 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
     limit = getattr(args, "limit", None)
     parallel = not getattr(args, "sequential", False) and cfg.fetch.get("parallel_brands", True)
     reason, code = "done", 0
+    every = float(cfg.fetch.get("progress_every_s", 30))
     try:
         cap = int(cfg.fetch.get("daily_page_cap", 600))
         used = conn.execute(
@@ -56,11 +57,13 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
             f"({'in parallel, one worker per site' if parallel else 'one after another'}); "
             f"{max(0, cap - used)} requests left in today's budget")
         if parallel:
-            outcomes = pipeline.run_parallel(cfg, brands, run_id, stats, log, do_discover, do_fetch, limit)
+            outcomes = pipeline.run_parallel(cfg, brands, run_id, stats, log, do_discover, do_fetch, limit,
+                                             progress_every_s=every)
         else:
             outcomes = {}
             for b in brands:
-                outcomes.update(pipeline.run_parallel(cfg, [b], run_id, stats, log, do_discover, do_fetch, limit))
+                outcomes.update(pipeline.run_parallel(cfg, [b], run_id, stats, log, do_discover, do_fetch,
+                                                      limit, progress_every_s=every))
         bad = {k: v for k, v in outcomes.items() if v != "done"}
         if bad:
             reason = "; ".join(f"{k}: {v}" for k, v in bad.items())

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import traceback
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -21,6 +22,59 @@ class Stats:
     def inc(self, key: str, n: int = 1) -> None:
         with self._lock:
             self.counts[key] = self.counts.get(key, 0) + n
+
+
+def _dur(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 3600}h{sec % 3600 // 60:02d}m" if sec >= 3600 else f"{sec // 60}m{sec % 60:02d}s"
+
+
+class Progress:
+    """Where each brand is, for the periodic progress line. Thread-safe."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._s: dict[str, dict] = {}
+
+    def set(self, slug: str, phase: str, done: int = 0, total: int | None = None) -> None:
+        with self._lock:
+            st = self._s.setdefault(slug, {"started": time.monotonic()})
+            st.update(phase=phase, done=done, total=total, phase_started=time.monotonic())
+
+    def step(self, slug: str, n: int = 1) -> None:
+        with self._lock:
+            if slug in self._s:
+                self._s[slug]["done"] += n
+
+    def eta(self, slug: str) -> str:
+        with self._lock:
+            st = self._s.get(slug, {})
+            done, total = st.get("done", 0), st.get("total")
+            if not total or not done:
+                return ""
+            per = (time.monotonic() - st["phase_started"]) / done
+            return f"~{_dur(per * (total - done))} left"
+
+    def elapsed(self, slug: str) -> str:
+        with self._lock:
+            st = self._s.get(slug)
+            return _dur(time.monotonic() - st["started"]) if st else "0m00s"
+
+    def line(self) -> str:
+        parts = []
+        for slug in sorted(self._s):
+            with self._lock:
+                st = dict(self._s[slug])
+            if st["phase"] == "fetching" and st.get("total"):
+                parts.append(f"{slug} {st['done']}/{st['total']} {self.eta(slug)}".rstrip())
+            elif st["phase"] == "discovery":
+                parts.append(f"{slug} discovering (page {st['done']})")
+            else:
+                parts.append(f"{slug} {st['phase']}")
+        return " · ".join(parts)
+
+
+_NO_PROGRESS = Progress()
 
 
 def brand_id(conn, slug: str) -> int:
@@ -85,12 +139,14 @@ def store_product(conn, b_id: int, variant_id: int, fetch_id: int, p: Product) -
 # ====================================================================== network steps
 
 def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=print,
-             max_pages: int = 300) -> None:
+             max_pages: int = 300, progress: Progress = _NO_PROGRESS) -> None:
     """Walk the brand's sitemap / catalog pages and record every product page found."""
     src = sources.get(b.slug)
     b_id = brand_id(conn, b.slug)
     queue, seen = deque(src.start_urls()), set()
     new = total = 0
+    progress.set(b.slug, "discovery")
+    log(f"[{b.slug}] discovering product pages...")
     while queue and len(seen) < max_pages:
         url = queue.popleft()
         if url in seen:
@@ -108,6 +164,7 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
                 queue.append(nxt)
         conn.commit()
         stats.inc(f"{b.slug}_listing_pages")
+        progress.step(b.slug)
     log(f"[{b.slug}] discovery: {len(seen)} listing pages, {total} product links, {new} new")
     stats.inc(f"{b.slug}_new_variants", new)
 
@@ -134,7 +191,7 @@ def variants_to_fetch(conn, b_id: int, per_ref: int):
 
 
 def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=print,
-                   limit: int | None = None) -> None:
+                   limit: int | None = None, progress: Progress = _NO_PROGRESS) -> None:
     """Fetch product pages; repeats while pages reveal new variants (Tudor links its siblings)."""
     src = sources.get(b.slug)
     b_id = brand_id(conn, b.slug)
@@ -146,11 +203,15 @@ def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats,
         if not todo:
             break
         log(f"[{b.slug}] {len(todo)} product pages to fetch")
+        progress.set(b.slug, "fetching", 0, len(todo))
         for i, v in enumerate(todo, 1):
             _fetch_one(conn, fx, src, b, b_id, v, stats, log)
             done += 1
-            if i % 10 == 0 or i == len(todo):
-                log(f"  [{b.slug}] {i}/{len(todo)}")
+            progress.step(b.slug)
+            if i % 25 == 0 and i < len(todo):
+                log(f"[{b.slug}] {i}/{len(todo)} fetched {progress.eta(b.slug)}".rstrip())
+    if done == 0:
+        log(f"[{b.slug}] nothing new to fetch")
 
 
 def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
@@ -164,7 +225,7 @@ def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
         p = src.parse_product(v["url"], page.html)
         if p is None:
             conn.execute("UPDATE variant SET status='error', last_fetch_id=%s WHERE id=%s", (page.fetch_id, v["id"]))
-            log(f"  could not parse {v['url']}")
+            log(f"[{b.slug}] could not parse {v['url']}")
             stats.inc(f"{b.slug}_parse_errors")
         else:
             store_product(conn, b_id, v["id"], page.fetch_id, p)
@@ -175,15 +236,16 @@ def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
 
 
 def run_brands(cfg: Config, conn, fx: Fetcher, brands: list[BrandConfig], stats: Stats, log,
-               do_discover: bool, do_fetch: bool, limit: int | None = None) -> list[str]:
+               do_discover: bool, do_fetch: bool, limit: int | None = None,
+               progress: Progress = _NO_PROGRESS) -> list[str]:
     """Run each brand in turn. A block on one site stops that brand only. Returns blocked brands."""
     blocked = []
     for b in brands:
         try:
             if do_discover:
-                discover(cfg, conn, fx, b, stats, log)
+                discover(cfg, conn, fx, b, stats, log, progress=progress)
             if do_fetch:
-                fetch_products(cfg, conn, fx, b, stats, log, limit=limit)
+                fetch_products(cfg, conn, fx, b, stats, log, limit=limit, progress=progress)
         except Blocked as e:
             conn.rollback()
             blocked.append(b.slug)
@@ -193,7 +255,7 @@ def run_brands(cfg: Config, conn, fx: Fetcher, brands: list[BrandConfig], stats:
 
 def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Stats, log,
                  do_discover: bool, do_fetch: bool, limit: int | None = None,
-                 make_fetcher=None, connect=None) -> dict[str, str]:
+                 make_fetcher=None, connect=None, progress_every_s: float = 30) -> dict[str, str]:
     """One worker per brand, each with its own HTTP session, DB connection and pacing, so every
     site still sees one request at a time. The daily cap is shared (it is counted in the DB).
     Returns {brand: outcome} where outcome is 'done', 'blocked', 'daily_cap', 'stopped' or 'error: ...'."""
@@ -204,14 +266,16 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
     connect = connect or _db.connect
     outcomes: dict[str, str] = {}
     fetchers: list[Fetcher] = []
+    progress = Progress()
 
     def worker(b: BrandConfig) -> None:
         blog = lambda m: log(m if m.startswith("[") else f"[{b.slug}] {m.strip()}")
         conn = connect(cfg)
+        progress.set(b.slug, "starting")
         try:
             with make_fetcher(cfg, conn, run_id, blog) as fx:
                 fetchers.append(fx)
-                blocked = run_brands(cfg, conn, fx, [b], stats, blog, do_discover, do_fetch, limit)
+                blocked = run_brands(cfg, conn, fx, [b], stats, blog, do_discover, do_fetch, limit, progress)
             outcomes[b.slug] = "blocked" if blocked else "done"
         except DailyCapReached as e:
             outcomes[b.slug] = "daily_cap"
@@ -226,12 +290,23 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
             blog(traceback.format_exc())
         finally:
             conn.close()
+            c = stats.counts
+            outcome = outcomes.get(b.slug, "stopped")
+            progress.set(b.slug, "done" if outcome == "done" else outcome.split(":")[0])
+            blog(f"finished ({outcome}) after {progress.elapsed(b.slug)}: "
+                 f"{c.get(b.slug + '_products', 0)} pages read, {c.get(b.slug + '_new_variants', 0)} new, "
+                 f"{c.get(b.slug + '_gone', 0)} gone, {c.get(b.slug + '_parse_errors', 0)} unparsed")
 
     pool = ThreadPoolExecutor(max_workers=max(1, len(brands)), thread_name_prefix="watchsize")
     futures = [pool.submit(worker, b) for b in brands]
+    last_beat = time.monotonic()
     try:
         while not all(f.done() for f in futures):
             wait(futures, timeout=0.5)
+            if progress_every_s and time.monotonic() - last_beat >= progress_every_s:
+                last_beat = time.monotonic()
+                if not all(f.done() for f in futures):
+                    log(f"progress: {progress.line()}  ({sum(f.count for f in fetchers)} requests this run)")
     except KeyboardInterrupt:
         log("interrupted: finishing the current request on each site, then stopping...")
         for fx in fetchers:

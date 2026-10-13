@@ -11,6 +11,7 @@ log_dir = "logs"
 
 [fetch]
 parallel_brands = true           # one worker per brand site; each site still gets one request at a time
+progress_every_s = 30            # print a one-line progress summary this often during a run (0 = off)
 # How we identify ourselves. Plain and honest; add a contact if you like.
 user_agent = "watchsize/0.2 (personal research project)"
 min_delay_s = 4                  # jittered delay between requests (never less than a site's robots.txt Crawl-delay)
