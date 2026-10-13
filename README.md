@@ -55,6 +55,11 @@ long as the biggest brand instead of all four added up (roughly 25–40 minutes 
 full run). `--sequential` runs them one after another instead; `parallel_brands = false` in
 `watchsize.toml` makes that the default. Ctrl-C stops all workers after their current request.
 
+In a terminal, each brand gets a live progress bar (status, pages done/total, time left), with
+log messages scrolling above the bars. `--plain` gives plain log lines instead, which is also
+what you get automatically when output isn't a terminal (e.g. the launchd job): a one-line
+summary every `progress_every_s` seconds (30 by default).
+
 The first full `update` is roughly 600–900 requests. With the default 600/day cap (shared by
 all workers) it finishes on the second day; run `watchsize update` again and it continues where
 it left off. To try one brand first: `watchsize update --brand omega --limit 20`.
