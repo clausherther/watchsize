@@ -21,6 +21,12 @@ long_pause_s = [10, 30]
 daily_page_cap = 1200             # hard cap on requests per calendar day, all brands combined (shared by the workers)
 respect_robots = false            # skip any URL the site's robots.txt disallows
 
+[brand_defaults]
+# Applies to every [[brand]] block below; a setting inside a brand block wins.
+variants_per_reference = 0       # product pages per case reference: 0 = every variant (bracelet, dial,
+                                 # price per variant); 1 = one page per reference (dimensions only)
+refresh_after_days = 0           # re-fetch pages older than this to pick up price changes; 0 = never
+
 # One block per brand. `slug` must match a parser in src/watchsize/sources/.
 # Men's filter: Rolex publishes gender on its pages ("Man"); for the others a watch counts
 # as men's when its case diameter is at least mens_min_diameter_mm (36 mm matches where
@@ -59,6 +65,7 @@ skip_families = ["rendez-vous"]  # JLC's women's line
 [[brand]]
 slug = "breitling"
 name = "Breitling"
+enabled = false                  # Cloudflare challenge ("Just a moment...") from this Mac; nothing gets past it
 mens_min_diameter_mm = 36
 
 [[brand]]
@@ -66,8 +73,7 @@ slug = "cartier"
 name = "Cartier"
 mens_min_diameter_mm = 36
 mens_min_length_mm = 33
-# Note: cartier.com refused plain HTTP clients in testing; `watchsize probe` shows whether it
-# works from your machine. If blocked, set enabled = false.
+skip_families = ["jewellery", "jewelry"]   # jewellery watches would otherwise pass the size rule
 
 # TAG Heuer: product pages are behind an Akamai bot-manager challenge. Left out on purpose.
 # Blancpain: its site sits behind Akamai, which returns "Access Denied" to automated

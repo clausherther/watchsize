@@ -15,7 +15,8 @@ class BrandConfig:
     slug: str                                   # must match a module in watchsize.sources
     name: str
     enabled: bool = True
-    variants_per_reference: int = 1             # product pages fetched per case-level reference
+    variants_per_reference: int = 1             # product pages fetched per case-level reference; 0 = all
+    refresh_after_days: int = 0                 # re-fetch pages older than this (price changes); 0 = never
     mens_min_diameter_mm: float = 36.0          # used when the brand doesn't publish gender
     mens_min_length_mm: float = 33.0            # same, for rectangular cases (no diameter)
     skip_families: list[str] = field(default_factory=list)   # e.g. women's-only collections
@@ -62,5 +63,6 @@ def load_config(path: Path | None = None) -> Config:
         cache_dir=root / paths.get("cache_dir", "data/raw"),
         log_dir=root / paths.get("log_dir", "logs"),
         fetch=raw.get("fetch", {}),
-        brands=[BrandConfig(**b) for b in raw.get("brand", [])],
+        # [brand_defaults] applies to every [[brand]] block; a brand's own setting wins
+        brands=[BrandConfig(**{**raw.get("brand_defaults", {}), **b}) for b in raw.get("brand", [])],
     )

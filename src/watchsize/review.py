@@ -48,6 +48,7 @@ def show(conn, rid: int) -> str:
     rows = conn.execute(
         """SELECT a.label, a.unit, a.kind, ra.* FROM attribute a
            LEFT JOIN reference_attribute ra ON ra.attribute=a.name AND ra.reference_id=%s
+           WHERE a.level = 'reference'
            ORDER BY a.sort""",
         (rid,),
     ).fetchall()
@@ -62,13 +63,25 @@ def show(conn, rid: int) -> str:
         if x["candidates"]:
             extra = "  [" + ", ".join(f"{_fmt(c['value'])}×{c['pages']}" for c in x["candidates"]) + "]"
         lines.append(f"  {x['label']:<17} {val[:40]:<42} {status}{extra}")
+    vs = conn.execute(
+        """SELECT * FROM variant_spec WHERE reference_id = %s AND status = 'fetched' OR
+                  (reference_id = %s AND price IS NOT NULL) ORDER BY variant_ref""",
+        (rid, rid),
+    ).fetchall()
+    if vs:
+        lines += ["", "  variants:"]
+        for v in vs:
+            price = f"{v['price_currency']} {v['price']:,.0f}" if v["price"] is not None else "no price"
+            strap = " / ".join(x for x in (v["strap_material"] or v["strap_type"], v["clasp_type"],
+                                           v["clasp_adjustment"]) if x) or "—"
+            lines.append(f"  {v['variant_ref']:<22} {price:<12} {(v['dial'] or '—')[:24]:<25} {strap}")
     return "\n".join(lines)
 
 
 def set_override(conn, rid: int, attribute: str, value: str | None, note: str | None) -> None:
-    a = conn.execute("SELECT kind FROM attribute WHERE name=%s", (attribute,)).fetchone()
+    a = conn.execute("SELECT kind FROM attribute WHERE name=%s AND level = 'reference'", (attribute,)).fetchone()
     if not a:
-        names = [r["name"] for r in conn.execute("SELECT name FROM attribute ORDER BY sort")]
+        names = [r["name"] for r in conn.execute("SELECT name FROM attribute WHERE level = 'reference' ORDER BY sort")]
         raise SystemExit(f"unknown attribute {attribute!r}; one of: {', '.join(names)}")
     num = text = None
     if value is not None:
@@ -105,7 +118,7 @@ def interactive(conn, brand_ids: list[int], mode: str, attributes: list[str] | N
         sql = """SELECT r.id, r.ref, r.title, b.name AS brand, a.name AS attribute, a.label, a.unit, NULL AS candidates
                  FROM reference r JOIN brand b ON b.id = r.brand_id CROSS JOIN attribute a
                  LEFT JOIN reference_attribute ra ON ra.reference_id = r.id AND ra.attribute = a.name
-                 WHERE r.is_mens AND coalesce(ra.status, 'none') = 'none'
+                 WHERE r.is_mens AND a.level = 'reference' AND coalesce(ra.status, 'none') = 'none'
                    AND ra.override_num IS NULL AND ra.override_text IS NULL"""
     sql += " AND r.brand_id = ANY(%(b)s)"
     params = {"b": brand_ids}

@@ -12,8 +12,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.rolex.com"
 _PRODUCT = re.compile(r"^https://www\.rolex\.com/en-us/watches/([a-z0-9-]+)/m([0-9a-z]+)-(\d{4})/?$", re.I)
@@ -55,6 +56,19 @@ class Rolex(Source):
                     rows[label] = value
         if "Diameter" not in rows and "Model case" not in rows:
             return None
+        # the same rows grouped by section (Model case / Movement / Bracelet / Dial / Certification)
+        sections: dict[str, dict[str, str]] = {}
+        for h3 in soup.find_all("h3"):
+            li = h3.find_parent("li")
+            if li is None:
+                continue
+            d = sections.setdefault(V.clean(h3.get_text(" ")) or "", {})
+            for sub in li.find_all("li"):
+                h5, p = sub.find("h5", recursive=False), sub.find("p", recursive=False)
+                if h5 and p:
+                    k, v = V.clean(h5.get_text(" ")), V.clean(p.get_text(" "))
+                    if k and v and k not in d:
+                        d[k] = v
 
         specs: dict = {}
         put_num(specs, "case_diameter_mm", V.diameter(rows.get("Diameter") or rows.get("Model case")),
@@ -67,17 +81,32 @@ class Rolex(Source):
         put_text(specs, "bezel", rows.get("Bezel"), rows.get("Bezel"))
         put_text(specs, "crystal", rows.get("Crystal"), rows.get("Crystal"))
 
+        mv = sections.get("Movement", {})
+        put_text(specs, "functions", norm.functions(mv.get("Functions")), mv.get("Functions"))
+        cert = sections.get("Certification", {}).get("Certification")
+        put_text(specs, "certification", norm.certification(cert), cert)
+        put_text(specs, "crown", norm.crown(rows.get("Winding crown")), rows.get("Winding crown"))
+        arch = rows.get("Oyster architecture") or rows.get("Case back")
+        put_text(specs, "case_back", norm.case_back(arch), arch)
+
+        vspecs: dict = {}
+        br = sections.get("Bracelet", {})
+        strap = "; ".join(x for x in (br.get("Bracelet") or br.get("Strap"), br.get("Material")) if x) or None
+        fill_strap(vspecs, strap, br.get("Clasp"), dial=sections.get("Dial", {}).get("Dial"))
+
         genders = {g.lower() for g in re.findall(r'"gender"\s*:\s*"([A-Za-z]+)"', html)}
         gender = _GENDER.get(genders.pop()) if len(genders) == 1 else None
 
-        title = None
+        title = price = None
         for s in soup.find_all("script", type="application/ld+json"):
             try:
                 data = json.loads(s.string or "")
             except (json.JSONDecodeError, TypeError):
                 continue
             if isinstance(data, dict) and data.get("@type") == "Product":
-                title = V.clean(str(data.get("name", "")).split(" - ")[0]) or None
-                break
+                title = title or V.clean(str(data.get("name", "")).split(" - ")[0]) or None
+                offer = data.get("offers") or {}
+                if isinstance(offer, dict) and offer.get("price") and offer.get("priceCurrency") == "USD":
+                    price = (float(offer["price"]), "USD")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=gender, specs=specs)
+                       family=link.family, gender=gender, specs=specs, variant_specs=vspecs, price=price)

@@ -32,6 +32,9 @@ class Product:
     specs: dict[str, Spec] = field(default_factory=dict)
     related: list[ProductLink] = field(default_factory=list)   # other products linked from the page
     discontinued: bool | None = None                           # brand says no longer in the collection
+    variant_specs: dict[str, Spec] = field(default_factory=dict)   # bracelet, clasp, dial: this variant only
+    price: tuple | None = None                                  # (amount, 'USD') list price of this variant
+    sibling_prices: dict[str, tuple] = field(default_factory=dict)  # variant_ref -> (amount, currency)
 
 
 class Source:
@@ -51,6 +54,28 @@ class Source:
 
     def parse_product(self, url: str, html: str) -> Product | None:
         raise NotImplementedError
+
+
+def fill_strap(vspecs: dict, strap_text: str | None, clasp_text: str | None = None,
+               buckle_width: float | None = None, interchangeable_text: str | None = None,
+               dial: str | None = None) -> None:
+    """Fill the variant-level bracelet/clasp/dial fields from the brand's wording."""
+    from .. import norm
+
+    both = " ".join(dict.fromkeys(t for t in (strap_text, clasp_text) if t))
+    put_text(vspecs, "strap_type", norm.strap_type(strap_text), strap_text)
+    put_text(vspecs, "strap_material", norm.strap_material(strap_text), strap_text)
+    put_text(vspecs, "strap_details", strap_text, strap_text)
+    ctype = norm.clasp_type(clasp_text or both)
+    if ctype == "other" and not clasp_text:
+        ctype = None                    # strap text that doesn't mention a clasp says nothing about it
+    put_text(vspecs, "clasp_type", ctype, clasp_text or both)
+    put_text(vspecs, "clasp_adjustment", norm.clasp_adjustment(both), both)
+    put_text(vspecs, "clasp_details", clasp_text, clasp_text)
+    inter = interchangeable_text if interchangeable_text is not None else both
+    put_text(vspecs, "strap_interchangeable", norm.interchangeable(inter), inter)
+    put_num(vspecs, "buckle_width_mm", buckle_width, f"{buckle_width} mm" if buckle_width else None)
+    put_text(vspecs, "dial", dial, dial)
 
 
 def put_num(specs: dict, attr: str, value, raw) -> None:

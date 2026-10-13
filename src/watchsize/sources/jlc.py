@@ -21,8 +21,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.jaeger-lecoultre.com"
 _PRODUCT = re.compile(
@@ -110,6 +111,39 @@ class JaegerLeCoultre(Source):
         put_text(specs, "movement", mt, mt)
         pr = mv.get("Power reserve")
         put_num(specs, "power_reserve_h", V.power_reserve_h(pr), pr)
+        fn = mv.get("Functions")
+        put_text(specs, "functions", norm.functions(fn), fn)
+        vph = mv.get("Vibrations per hour")
+        put_num(specs, "frequency_vph", V.frequency_vph(vph), vph)
+        jw = mv.get("Jewels")
+        put_num(specs, "jewels", V.count(jw, 1, 120), jw)
+
+        # Straps & buckles tab: "Strap"/"Bracelet" lines ("Type of material: ...", "Interchangeable: ...")
+        # and "Buckle" lines ("Pin buckle", material, "Buckle width: 16mm").
+        sb = _pairs(soup.find(id=re.compile(r"^product-accordion-tab-(straps-and-)?buckles")))
+        strap_raw = sb.get("Strap") or sb.get("Bracelet")
+        strap = None
+        if strap_raw:
+            mm_ = re.search(r"Type of material:\s*([^\n]+)", strap_raw)
+            strap = (("bracelet: " if sb.get("Bracelet") and not sb.get("Strap") else "") + (mm_.group(1) if mm_ else strap_raw.split("\n")[0]))
+        buckle = sb.get("Buckle") or sb.get("Clasp") or sb.get("Folding clasp")
+        bw = re.search(r"(?:Buckle|Clasp) width:\s*([\d.,]+\s*mm)", buckle or "", re.I)
+        inter = re.search(r"Interchangeable:\s*([^\n]+)", strap_raw or "")
+        lw = re.search(r"Lug width:\s*([\d.,]+\s*mm)", strap_raw or "", re.I)
+        if lw and "lug_width_mm" not in specs:
+            put_num(specs, "lug_width_mm", V.lug_width(lw.group(1)), lw.group(0))
+        vspecs: dict = {}
+        fill_strap(vspecs, strap, buckle.replace("\n", ", ") if buckle else None,
+                   buckle_width=V.lug_width(bw.group(1)) if bw else None,
+                   interchangeable_text=inter.group(1) if inter else "",
+                   dial=(feat.get("Dial") or "").replace("\n", ", ") or None)
+
+        price = None
+        pv, pc = soup.select_one('[data-price="value"]'), soup.select_one('[data-price="currency"]')
+        if pv and pc and "US" in pc.get_text():
+            amount = re.sub(r"[^\d.]", "", pv.get_text())
+            if amount:
+                price = (float(amount), "USD")
 
         title = None
         h1 = soup.find("h1")
@@ -118,4 +152,5 @@ class JaegerLeCoultre(Source):
         tags = [V.clean(li.get_text(" ")) for li in soup.select('[data-cy="product-tags"] li')]
         discontinued = any(t and "out of collection" in t.lower() for t in tags)
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=None, specs=specs, discontinued=discontinued)
+                       family=link.family, gender=None, specs=specs, discontinued=discontinued,
+                       variant_specs=vspecs, price=price)

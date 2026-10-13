@@ -17,8 +17,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.breitling.com"
 _PRODUCT = re.compile(r"^https://www\.breitling\.com/us-en/watches/([a-z0-9-]+)/([a-z0-9-]+)/([A-Z0-9]{9,16})/?$")
@@ -83,8 +84,22 @@ class Breitling(Source):
         put_text(specs, "caliber", V.clean(re.sub(r"\(.*?\)", "", cal)) if cal else None, cal)
         put_text(specs, "movement", mv.get("Movement"), mv.get("Movement"))
 
+        put_text(specs, "functions", norm.functions(" ".join(f"{k} {v}" for k, v in mv.items()
+                                                             if k in ("Chronograph", "Calendar", "Functions"))), None)
+        put_num(specs, "frequency_vph", V.frequency_vph(mv.get("Vibration")), mv.get("Vibration"))
+        put_num(specs, "jewels", V.count(mv.get("Jewel"), 1, 120), mv.get("Jewel"))
+        put_text(specs, "crown", norm.crown(case.get("Crown")), case.get("Crown"))
+        put_text(specs, "case_back", norm.case_back(case.get("Caseback")), case.get("Caseback"))
+
+        st = rows.get("Strap", {}) or rows.get("Bracelet", {})
+        strap = ", ".join(x for x in (st.get("Strap material") or st.get("Bracelet material"), st.get("Strap type")) if x) or None
+        clasp = ", ".join(x for x in (st.get("Buckle type") or st.get("Clasp type"), st.get("Buckle material")) if x) or None
+        vspecs: dict = {}
+        fill_strap(vspecs, strap, clasp, buckle_width=V.lug_width(st.get("Buckle size")),
+                   dial=rows.get("Dial", {}).get("Dial color"))
+
         title = None
         if soup.title and soup.title.string:
             title = V.clean(soup.title.string.split("|")[0].replace(f" - {link.variant_ref}", ""))
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=None, specs=specs)
+                       family=link.family, gender=None, specs=specs, variant_specs=vspecs)

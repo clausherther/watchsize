@@ -15,8 +15,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.omegawatches.com"
 _PRODUCT = re.compile(r"^https://www\.omegawatches\.com/en-us/watch-omega-([a-z0-9-]+?)-(\d{14})/?$")
@@ -85,16 +86,31 @@ class Omega(Source):
         put_text(specs, "case_material", g("watch_watchcase"), g("watch_watchcase"))
         put_text(specs, "crystal", g("watch_crystal"), g("watch_crystal"))
 
-        title = None
+        title = price = None
+        siblings: dict[str, tuple] = {}
         for s in soup.find_all("script", type="application/ld+json"):
             try:
                 d = json.loads(s.string or "")
             except (json.JSONDecodeError, TypeError):
                 continue
             if isinstance(d, dict) and d.get("@type") == "Product":
-                title = V.clean(d.get("name"))
-                break
+                title = title or V.clean(d.get("name"))
+                offer = d.get("offers") or {}
+                if isinstance(offer, dict) and offer.get("price") and offer.get("priceCurrency") == "USD":
+                    price = (float(offer["price"]), "USD")
+                # "addOn" lists sibling variants (other dials/straps) with their prices
+                for o in d.get("addOn") or []:
+                    if isinstance(o, dict) and o.get("sku") and o.get("price") and o.get("priceCurrency") == "USD":
+                        siblings[o["sku"]] = (float(o["price"]), "USD")
         sku = g("sku")
         variant = sku if sku and re.fullmatch(r"\d{3}\.\d{2}\.\d{2}\.\d{2}\.\d{2}\.\d{3}", sku) else link.variant_ref
+        siblings.pop(variant, None)
+
+        # Omega's pages have no functions/certification fields; its product names carry them
+        name_text = " ".join(x for x in (title, url) if x).replace("-", " ")
+        put_text(specs, "functions", norm.functions(name_text), title)
+        put_text(specs, "certification", norm.certification(name_text), title)
+        vspecs: dict = {}
+        fill_strap(vspecs, g("strap_materials"), g("strap_clasp_type"), dial=g("watch_dial"))
         return Product(variant_ref=variant, case_ref=variant[:12], title=title, family=link.family,
-                       gender=None, specs=specs)
+                       gender=None, specs=specs, variant_specs=vspecs, price=price, sibling_prices=siblings)

@@ -8,7 +8,9 @@ Product page: the dimensions are in the description sentence, in one of two form
   "Case dimensions: 27 mm x 34.5 mm. Case thickness: 7.08 mm."          (rectangular)
   "Case dimensions: diameter: 42.1 mm, thickness: 13 mm."               (round)
 plus spec tabs (#spec-tab-N) of <p>LABEL</p><p>value</p>: DIMENSIONS, MATERIAL,
-WATER RESISTANCE, WINDING, POWER RESERVE ("40HOUR"). No lug width, no gender.
+WATER RESISTANCE, WINDING, POWER RESERVE ("40HOUR"), FUNCTION, WATCH BACK TYPE.
+Strap, clasp and dial only appear in the description prose. No lug width, no gender, and no
+US price (the UK pages show £; US pages exist only for some references).
 
 Note: in testing, cartier.com refused plain (non-browser) HTTP clients. If that happens from
 your machine too, `watchsize probe` will show it and the brand is skipped like any blocked site.
@@ -19,8 +21,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.cartier.com"
 _PRODUCT = re.compile(r"^https://www\.cartier\.com/en-gb/watches/collections/([a-z0-9-]+)/[a-z0-9-]+-CR([A-Z0-9]{8})/?$")
@@ -90,6 +93,20 @@ class Cartier(Source):
         put_num(specs, "power_reserve_h", V.power_reserve_h(tabs.get("POWER RESERVE")), tabs.get("POWER RESERVE"))
         put_text(specs, "movement", tabs.get("WINDING"), tabs.get("WINDING"))
         put_text(specs, "case_material", tabs.get("MATERIAL"), tabs.get("MATERIAL"))
+        fn = tabs.get("FUNCTION") or tabs.get("FUNCTIONS")
+        put_text(specs, "functions", norm.functions(fn), fn)
+        wb = tabs.get("WATCH BACK TYPE")
+        put_text(specs, "case_back", norm.case_back(wb), wb)
+
+        # Strap, clasp and dial are only described in prose: pick the clauses that mention them.
+        clauses = [c.strip() for c in re.split(r"[.,;]\s+", d) if c.strip()]
+        strap = ", ".join(c for c in clauses if re.search(r"\b(bracelet|strap|straps)\b", c, re.I)
+                          and not re.search(r"\bbuckle\b|clasp", c, re.I)) or None
+        clasp = ", ".join(c for c in clauses if re.search(r"\bbuckle\b|clasp", c, re.I)) or None
+        dial = next((c for c in clauses if re.search(r"\bdial\b", c, re.I)), None)
+        vspecs: dict = {}
+        fill_strap(vspecs, strap, clasp, interchangeable_text=d, dial=dial)
+
         mc = re.search(r"calibre\s+([0-9]{3,4}\s?[A-Z]{0,3})", d, re.I)
         put_text(specs, "caliber", mc.group(1).strip() if mc else None, mc.group(0) if mc else None)
 
@@ -99,4 +116,4 @@ class Cartier(Source):
             size = re.match(r"[^,]+,\s*((?:small|medium|large|extra-large|mini)\s+model|\d{2}(?:\.\d)?\s*mm)", d, re.I)
             title = V.clean(h1.get_text(" ") + (f", {size.group(1)}" if size else "") + f" {link.variant_ref}")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=None, specs=specs)
+                       family=link.family, gender=None, specs=specs, variant_specs=vspecs)

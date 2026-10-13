@@ -45,7 +45,7 @@ def resolve(conn, mens_cutoff: dict | None = None, reference_ids: list[int] | No
     cut = {}
     for slug, v in (mens_cutoff or {}).items():
         cut[slug] = tuple(v) if isinstance(v, (tuple, list)) else (v, 33.0)
-    attrs = {r["name"]: r for r in conn.execute("SELECT * FROM attribute")}
+    attrs = {r["name"]: r for r in conn.execute("SELECT * FROM attribute WHERE level = 'reference'")}
     where, params = "", {}
     if reference_ids:
         where, params = "WHERE r.id = ANY(%(ids)s)", {"ids": reference_ids}

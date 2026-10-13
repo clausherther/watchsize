@@ -15,8 +15,9 @@ import re
 
 from bs4 import BeautifulSoup
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.tudorwatch.com"
 _PRODUCT = re.compile(r"^https://www\.tudorwatch\.com/en/(watches|watch-family)/([a-z0-9-]+)/m([0-9a-z]+)-(\d{4})/?$", re.I)
@@ -109,6 +110,25 @@ class Tudor(Source):
         cr = next(iter(sections.get("Crystal", [])), None)
         put_text(specs, "crystal", cr, cr)
 
+        mv_text = " ".join(sections.get("Movement", []))
+        dial_lines = sections.get("Dial", [])
+        put_text(specs, "functions", norm.functions(" ".join([mv_text, *dial_lines])), mv_text or None)
+        put_text(specs, "certification", norm.certification(mv_text), mv_text or None)
+        wc = " ".join(sections.get("Winding Crown", [])) or None
+        put_text(specs, "crown", norm.crown(wc), wc)
+
+        vspecs: dict = {}
+        strap = " ".join(sections.get("Bracelet", []) or sections.get("Strap", [])) or None
+        fill_strap(vspecs, strap, strap, dial=dial_lines[0] if dial_lines else None)
+
+        # Prices sit in the page data as  "allPrices":{"US":{"rawPrice":4900,...}} ... "objectID":"m79000-0001"
+        # for this watch and the related ones shown on the page.
+        prices: dict[str, tuple] = {}
+        for m in re.finditer(r'allPrices\\":\{\\"US\\":\{\\"rawPrice\\":(\d+(?:\.\d+)?)'
+                             r'(?:(?!allPrices).){0,2500}?objectID\\":\\"m([0-9a-z]+-\d{4})', html, re.S | re.I):
+            prices.setdefault(m.group(2).upper(), (float(m.group(1)), "USD"))
+        price = prices.pop(link.variant_ref, None)
+
         title = None
         for s in soup.find_all("script", type="application/ld+json"):
             try:
@@ -122,4 +142,5 @@ class Tudor(Source):
             title = V.clean(soup.title.string.split("|")[0])
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
                        family=link.family, gender=None, specs=specs,
-                       related=[l for l in self._links(html) if l.variant_ref != link.variant_ref])
+                       related=[l for l in self._links(html) if l.variant_ref != link.variant_ref],
+                       variant_specs=vspecs, price=price, sibling_prices=prices)

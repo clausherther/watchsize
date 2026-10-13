@@ -16,8 +16,9 @@ from __future__ import annotations
 import html as htmllib
 import re
 
+from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, put_num, put_text
+from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
 
 BASE = "https://www.longines.com"
 _PRODUCT = re.compile(r"^https://www\.longines\.com/en-us/p/watch-longines-([a-z0-9-]+?)-(l\d)-(\d{3})-(\d)-(\d{2})-(\d)/?$", re.I)
@@ -32,15 +33,16 @@ def _field(rec: str, name: str) -> str | None:
 
 
 def _option_label(html: str, code: str, value: str | None, key: str = "label") -> str | None:
+    """Look up a coded value (or comma-separated codes) in the page's attribute_options list."""
     if value is None:
         return None
     m = re.search(rf'"attribute_code":"{code}"[\s\S]{{0,600}}?"attribute_options":\[([\s\S]*?)\]', html)
     if not m:
         return None
-    for opt in re.finditer(r'\{"label":"([^"]*)","value":"([^"]*)","pim_code":"([^"]*)"\}', m.group(1)):
-        if opt.group(2) == str(value):
-            return opt.group(1) if key == "label" else opt.group(3)
-    return None
+    opts = {o.group(2): (o.group(1), o.group(3))
+            for o in re.finditer(r'\{"label":"([^"]*)","value":"([^"]*)","pim_code":"([^"]*)"\}', m.group(1))}
+    out = [opts[v][0 if key == "label" else 1] for v in str(value).split(",") if v.strip() in opts]
+    return ", ".join(out) or None
 
 
 class Longines(Source):
@@ -97,10 +99,46 @@ class Longines(Source):
         m = re.search(r"power reserve[^.<\"]{0,30}?(\d{2,3})\s*hours", htmllib.unescape(html), re.I)
         put_num(specs, "power_reserve_h", V.power_reserve_h(m.group(0)) if m else None, m.group(0) if m else None)
 
+        text = htmllib.unescape(html)
+        fn = _option_label(html, "mvt_fct_functions", f("mvt_fct_functions"))
+        put_text(specs, "functions", norm.functions(fn), fn)
+        cb = _option_label(html, "case_case_back", f("case_case_back"))
+        put_text(specs, "case_back", norm.case_back(cb), cb)
+        mv = _option_label(html, "mvt_fct_type", f("mvt_fct_type"))
+        put_text(specs, "movement", mv, mv)
+        m = re.search(r"\d{2}[\'’,. ]?\d{3}\s*vibrations per hour", text, re.I)
+        put_num(specs, "frequency_vph", V.frequency_vph(m.group(0)) if m else None, m.group(0) if m else None)
+        m = re.search(r"[^.<\">]{0,40}\bcrown\b[^.<\"]{0,20}", text, re.I)    # description: "Screw-in crown, ..."
+        put_text(specs, "crown", norm.crown(m.group(0)) if m else None, m.group(0).strip() if m else None)
+        # Certification comes from the product's own flag; the words "chronometer"/"COSC" also appear on
+        # every page in option lists ("Chronometer certified by the COSC" is a filter label), so text
+        # alone proves nothing. The description sentence is kept as the raw evidence when there is one.
+        cert = f("general_ultra_chronometer")
+        if cert not in (None, "", "null", "0", 0, False):
+            m = re.search(r"[^.<\">]{0,80}(chronometer[- ]certified|certified (as )?(a )?chronomet|chronometer certification)"
+                          r"[^.<\"]{0,40}", text, re.I)
+            put_text(specs, "certification", "COSC chronometer",
+                     m.group(0).strip() if m else f"general_ultra_chronometer: {cert}")
+
+        vspecs: dict = {}
+        label = _option_label(html, "bracelet_label", f("bracelet_label"))
+        bmat = _option_label(html, "bracelet_material", f("bracelet_material"))
+        buckle = _option_label(html, "bracelet_buckle", f("bracelet_buckle"))
+        inter = _option_label(html, "bracelet_interchangeability", f("bracelet_interchangeability"), key="pim")
+        strap = ", ".join(x for x in (label, bmat) if x) or None
+        fill_strap(vspecs, strap, buckle, interchangeable_text="interchangeable" if inter == "yes" else "",
+                   dial=_option_label(html, "dial_color", f("dial_color")))
+
+        price = None
+        m = re.search(r'"@type":"Offer","priceCurrency":"USD","price":(\d+(?:\.\d+)?)', html) \
+            or re.search(r'"@type":"Offer"[^{}]{0,120}?"price":(\d+(?:\.\d+)?)[^{}]{0,60}?"priceCurrency":"USD"', html)
+        if m:
+            price = (float(m.group(1)), "USD")
+
         gender = _GENDER.get(_option_label(html, "description_genre", f("description_genre"), key="pim") or "")
         title = None
         m = re.search(r'"name":"([^"]+)","tag"[^{}]{0,400}?"product_sku":"' + re.escape(link.variant_ref) + '"', html)
         if m:
             title = V.clean(f"{m.group(1).title()} {link.variant_ref}")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=gender, specs=specs)
+                       family=link.family, gender=gender, specs=specs, variant_specs=vspecs, price=price)

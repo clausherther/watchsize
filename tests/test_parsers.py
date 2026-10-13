@@ -65,6 +65,7 @@ def test_rolex_product():
         "case_diameter_mm": 41, "water_resistance_m": 100, "power_reserve_h": 70, "caliber": "3235",
         "movement": "Perpetual, mechanical, self-winding", "case_material": "Oystersteel",
         "bezel": "Smooth", "crystal": "Scratch-resistant sapphire, Cyclops lens over the date",
+        "functions": "date", "crown": "screw-down", "case_back": "solid",
     }
     p31 = SOURCES["rolex"].parse_product(url.replace("126300", "278240"), read("rolex_m278240-0001.html"))
     assert p31.gender == "intermediate" and specs(p31)["case_diameter_mm"] == 31
@@ -139,7 +140,8 @@ def test_longines_product():
     assert specs(p) == {
         "case_diameter_mm": 39, "thickness_mm": 11.5, "lug_to_lug_mm": 47.2, "lug_width_mm": 20,
         "weight_g": 92, "water_resistance_m": 100, "caliber": "L888.4", "case_material": "Stainless steel",
-        "power_reserve_h": 72,
+        "power_reserve_h": 72, "frequency_vph": 25200, "crown": "screw-down",
+        "certification": "COSC chronometer",
     }
     lady = src.parse_product("https://www.longines.com/en-us/p/watch-longines-dolcevita-l5-255-4-71-6",
                              read("longines_l5-255-4-71-6.html"))
@@ -175,6 +177,7 @@ def test_jlc_round():
     assert specs(p) == {
         "case_diameter_mm": 40, "thickness_mm": 10.95, "case_material": "Pink gold 750/1000 (18 carats)",
         "water_resistance_m": 50, "caliber": "866", "movement": "Automatic winding", "power_reserve_h": 70,
+        "frequency_vph": 28800, "jewels": 34, "functions": "moon phase, day, date", "lug_width_mm": 20,
     }                                   # movement thickness (6.15 mm) must not be taken as case thickness
 
 
@@ -208,6 +211,7 @@ def test_breitling_product():
         "case_material": "Stainless steel", "bezel": "Bidirectional, slide rule",
         "crystal": "Cambered sapphire, glareproofed both sides", "power_reserve_h": 70,
         "caliber": "Breitling 01", "movement": "Self-winding mechanical",
+        "case_back": "display", "frequency_vph": 28800, "jewels": 47,
     }                                   # the 99 mm decoy outside the Dimensions section is ignored
 
 

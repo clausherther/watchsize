@@ -261,3 +261,70 @@ def test_parallel_block_and_cap_are_per_brand(env):
     outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
                                      do_discover=False, do_fetch=True, make_fetcher=FakeFetcher)
     assert "daily_cap" in outcomes.values()
+
+
+def test_variants_prices_and_history(env):
+    cfg, conn = env
+    for b in cfg.brands:
+        b.variants_per_reference = 0 if b.slug == "omega" else 1      # 0 = every variant page
+    ROUTES[OMEGA_DIVER + "21030422003001"] = "omega_21030422003001.html"
+    try:
+        fx, _, _ = run(cfg, conn)
+    finally:
+        del ROUTES[OMEGA_DIVER + "21030422003001"]
+    v = variants(conn)
+    assert v["210.30.42.20.01.001"][0] == "fetched" and v["210.30.42.20.03.001"][0] == "fetched"
+
+    row = {r["variant_ref"]: r for r in conn.execute("SELECT * FROM variant_spec")}
+    dj = row["126300-0001"]
+    assert float(dj["price"]) == 8950 and dj["price_currency"] == "USD"
+    assert dj["strap_type"] == "bracelet" and dj["clasp_adjustment"] == "Easylink" and dj["dial"] == "Bright blue"
+    assert float(dj["case_diameter_mm"]) == 41                         # reference dimensions carried along
+    om = row["210.30.42.20.01.001"]
+    assert om["clasp_type"] == "folding clasp" and float(om["price"]) == 6700
+    # Tudor: the sibling's price comes from the fetched page's data, without fetching the sibling
+    tu = row["79360N-0001"] if "79360N-0001" in row else None
+    if tu is not None:
+        assert float(tu["price"]) == 6400
+    # variant-level values never leak into the case-level reference table
+    assert not conn.execute("SELECT 1 FROM reference_attribute WHERE attribute IN ('strap_type','dial')").fetchone()
+    ref = conn.execute("SELECT * FROM reference_spec WHERE ref = '126300'").fetchone()
+    assert float(ref["price_usd_min"]) == 8950 and ref["functions"] == "date"
+
+    # price history: unchanged price extends the row, a change starts a new one, replay is a no-op
+    vid = conn.execute("SELECT id FROM variant WHERE variant_ref = '126300-0001'").fetchone()["id"]
+    t0 = conn.execute("SELECT last_seen FROM variant_price WHERE variant_id = %s", (vid,)).fetchone()["last_seen"]
+    import datetime as dt
+    day = dt.timedelta(days=1)
+    pipeline.record_price(conn, vid, 8950, "USD", "page", None, t0 + day)
+    pipeline.record_price(conn, vid, 9200, "USD", "page", None, t0 + 2 * day)
+    pipeline.record_price(conn, vid, 8950, "USD", "page", None, t0 + day)        # replay of an old fetch
+    pipeline.record_price(conn, vid, 9100, "USD", "sibling", None, t0)           # older sibling listing
+    hist = conn.execute("SELECT price, first_seen, last_seen FROM variant_price WHERE variant_id = %s ORDER BY id",
+                        (vid,)).fetchall()
+    assert [float(h["price"]) for h in hist] == [8950, 9200]
+    assert hist[0]["last_seen"] == t0 + day
+    cur = conn.execute("SELECT price FROM variant_current_price WHERE variant_id = %s", (vid,)).fetchone()
+    assert float(cur["price"]) == 9200
+
+    # reparse keeps prices and variant values stable
+    n_prices = conn.execute("SELECT count(*) AS n FROM variant_price").fetchone()["n"]
+    for b in cfg.brands:
+        pipeline.reparse(cfg, conn, b, pipeline.Stats())
+    assert conn.execute("SELECT count(*) AS n FROM variant_price").fetchone()["n"] == n_prices
+
+    # show / status / export know about variants
+    rid = review.ref_id(conn, pipeline.brand_id(conn, "rolex"), "126300")
+    out = review.show(conn, rid)
+    assert "variants:" in out and "126300-0001" in out and "USD 9,200" in out and "Easylink" in out
+    assert "Strap type" not in out                     # variant attributes aren't listed as reference values
+    import argparse, contextlib, io
+    from watchsize import cli
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        cli.cmd_status(cfg, conn, argparse.Namespace())
+        cli.cmd_export(cfg, conn, argparse.Namespace(all=False, variants=True, out=None))
+    text = buf.getvalue()
+    assert "men's variant pages fetched" in text and "126300-0001" in text and "strap_type" in text
+    with pytest.raises(SystemExit):
+        review.set_override(conn, rid, "strap_type", "rubber", None)

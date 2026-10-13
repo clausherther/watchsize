@@ -96,6 +96,24 @@ def water_resistance_m(text: str | None) -> float | None:
     return v if 10 <= v <= 12000 else None
 
 
+def frequency_vph(text: str | None) -> float | None:
+    """'28800' / '28,800 v.p.h' / "25'200 vibrations per hour" / '4 Hz' -> vibrations per hour."""
+    if not text:
+        return None
+    t = re.sub(r"(\d)['’](\d{3})", r"\1\2", text)
+    nums = numbers(t)
+    if not nums:
+        return None
+    v = nums[0] * (7200 if re.search(r"hz", t, re.I) else 1)
+    return v if 3600 <= v <= 72000 else None
+
+
+def count(text: str | None, lo: int = 1, hi: int = 1000) -> float | None:
+    """'47 jewels' -> 47."""
+    nums = numbers(text or "")
+    return nums[0] if nums and lo <= nums[0] <= hi and nums[0] == int(nums[0]) else None
+
+
 def power_reserve_h(text: str | None) -> float | None:
     if not text:
         return None

@@ -1,9 +1,16 @@
 # watchsize
 
-Reference-level wristwatch specifications, read from the brands' **official websites**:
-case diameter, thickness, lug-to-lug, lug width, weight, water resistance, power reserve,
-caliber, movement, materials. Stored in the `watchsize` schema of the `projects` Postgres
-database. The view **`mens_spec`** is the men's-watch dataset.
+Wristwatch specifications, read from the brands' **official websites**, at two levels:
+
+* **Reference** (the case): diameter, thickness, lug-to-lug, lug width, weight, water
+  resistance, power reserve, caliber, movement, frequency, jewels, functions, certification,
+  crown, case back, materials. View **`mens_spec`**, one row per men's reference.
+* **Variant** (one product page: a dial / bracelet combination): bracelet or strap type and
+  material, clasp type and adjustment system (Glidelock, Easylink, T-fit, ...), quick-change
+  straps, buckle width, dial, and the **US list price** with its history. View
+  **`mens_variant_spec`**, one row per men's variant, with the reference's dimensions alongside.
+
+Stored in the `watchsize` schema of the `projects` Postgres database.
 
 | Brand | Source | Dimensions published | Men's filter |
 |---|---|---|---|
@@ -12,7 +19,7 @@ database. The view **`mens_spec`** is the men's-watch dataset.
 | Tudor | tudorwatch.com (sitemap + collection pages) | diameter, thickness, lug width | diameter ≥ 36 mm |
 | Longines | longines.com (sitemap) | diameter, thickness, lug-to-lug, lug width, weight | Longines' label if set, else ≥ 36 mm |
 | Jaeger-LeCoultre | jaeger-lecoultre.com (US sitemap, includes discontinued) | diameter or width × length (Reverso: length = lug-to-lug), thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
-| Breitling | breitling.com (US sitemap) | diameter, thickness, lug width | ≥ 36 mm |
+| Breitling | breitling.com (US sitemap) — **disabled**, see below | diameter, thickness, lug width | ≥ 36 mm |
 | Cartier | cartier.com (UK sitemap; no US one) | diameter or width × length, thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
 
 Rectangular cases (Reverso, Santos, Tank) have no diameter; they get `case_width_mm` and
@@ -20,10 +27,22 @@ Rectangular cases (Reverso, Santos, Tank) have no diameter; they get `case_width
 JLC also lists discontinued ("out of collection") references; they're kept, with
 `discontinued = true` in the views.
 
+What each brand publishes beyond dimensions:
+
+| Brand | US price | Bracelet / strap | Clasp | Other |
+|---|---|---|---|---|
+| Rolex | yes | type, material | type + Easylink / Glidelock | functions, certification, crown, case back, dial |
+| Omega | yes, plus sibling variants' prices | material | type + comfort setting / diver extension (bracelets) | certification, functions, dial |
+| Tudor | yes, plus the whole family's prices | type, material | type + T-fit | certification, functions, crown, dial |
+| Longines | yes | type, material, quick-change | type | frequency, certification, functions, crown (some), case back (some), dial |
+| Jaeger-LeCoultre | yes | material, quick-change | type, buckle width | frequency, jewels, functions, dial; **lug width** from the strap tab |
+| Cartier | no (UK pages show £) | type, material (from the description) | type | case back, functions, dial |
+
 **Not included:** Blancpain (Akamai "Access Denied" to automated requests, even a normal
-browser on its watch finder) and TAG Heuer (Akamai bot challenge on product pages).
-**Cartier** refused plain HTTP clients when tested from Anthropic's network; `watchsize probe`
-shows whether it works from yours. If it's blocked, set `enabled = false` in its `[[brand]]` block.
+browser on its watch finder), TAG Heuer (Akamai bot challenge on product pages) and
+**Breitling** (Cloudflare "Just a moment..." challenge on every request from your Mac; the
+parser is still there, `enabled = false` in `watchsize.toml`). Cartier's jewellery watches are
+skipped (`skip_families`).
 
 ## Setup (once)
 
@@ -49,9 +68,9 @@ watchsize show 126300                # one reference (case ref or full code like
 watchsize export --out mens.csv      # the men's dataset as CSV
 ```
 
-The four brands run **in parallel, one worker per site**: each site still gets one request at
-a time with the usual 4–8 s pause, so it's no harder on any site, but the run takes about as
-long as the biggest brand instead of all four added up (roughly 25–40 minutes for the first
+The brands run **in parallel, one worker per site**: each site still gets one request at
+a time with the usual pause, so it's no harder on any site, but the run takes about as
+long as the biggest brand instead of all of them added up (roughly 25–40 minutes for the first
 full run). `--sequential` runs them one after another instead; `parallel_brands = false` in
 `watchsize.toml` makes that the default. Ctrl-C stops all workers after their current request.
 
@@ -60,9 +79,17 @@ log messages scrolling above the bars. `--plain` gives plain log lines instead, 
 what you get automatically when output isn't a terminal (e.g. the launchd job): a one-line
 summary every `progress_every_s` seconds (30 by default).
 
-The first full `update` is roughly 600–900 requests. With the default 600/day cap (shared by
-all workers) it finishes on the second day; run `watchsize update` again and it continues where
-it left off. To try one brand first: `watchsize update --brand omega --limit 20`.
+With `variants_per_reference = 0` (every variant, the setting in `[brand_defaults]`) a full
+fetch is roughly 3,000–3,500 product pages; at the `daily_page_cap` it takes a few days of
+`watchsize update`, each run continuing where the last stopped. Pages already fetched aren't
+fetched again. To try one brand first: `watchsize update --brand omega --limit 20`.
+
+## Upgrading an existing database
+
+`watchsize init` applies any new migrations in `sql/` (it never drops data; only `--reset`
+does). After a parser change, `watchsize reparse` re-reads the cached pages, no network, and
+fills in whatever the new parsers extract: e.g. after the variant upgrade it adds bracelet,
+clasp, dial and prices for every page already fetched.
 
 ## After each update
 
@@ -87,7 +114,9 @@ it left off. To try one brand first: `watchsize update --brand omega --limit 20`
    ```
    To move the cutoff, change `mens_min_diameter_mm` in `watchsize.toml` and run `watchsize resolve`
    (no re-fetch).
-7. **Use the data:** query `watchsize.mens_spec`, or `watchsize export --out mens.csv`.
+7. **Use the data:** query `watchsize.mens_spec` (per reference) or `watchsize.mens_variant_spec`
+   (per variant, with bracelet, clasp, dial and price), or `watchsize export --out mens.csv`
+   / `watchsize export --variants --out variants.csv`.
 
 Ongoing: with the weekly job enabled (see *Scheduled updates*), each Sunday picks up newly
 released references in a few minutes. Then it's just an occasional `watchsize status`, and
@@ -100,6 +129,23 @@ printed it: parsed value plus the raw text) → `reference_attribute` (one resol
 reference and attribute, its status, and your manual override) → views
 `reference_attribute_effective` (overrides applied), `reference_spec` (one row per reference)
 and **`mens_spec`** (men's only). Any number can be traced back to the page and text it came from.
+
+Variant-level values (bracelet, clasp, dial) aren't resolved: they're simply what the variant's
+latest page says (`variant_attribute_latest`), with the brand's wording kept in `strap_details`
+/ `clasp_details` next to the normalised categories. Prices go to `variant_price`, one row per
+price period (`first_seen` → `last_seen`; a new row when the price changes), and
+`variant_current_price` shows the latest. Omega and Tudor pages also list their sibling
+variants' prices, so many variants get a price before their own page is fetched
+(`source = 'sibling'`). `variant_spec` / **`mens_variant_spec`** put it all in one row per variant;
+`reference_spec` carries `price_usd_min` / `price_usd_max` across a reference's variants.
+
+```sql
+SELECT brand, ref, variant_ref, strap_type, strap_material, clasp_type, clasp_adjustment, price
+FROM watchsize.mens_variant_spec WHERE brand = 'Rolex' ORDER BY price;
+-- price history of one variant
+SELECT price, first_seen, last_seen, source FROM watchsize.variant_price p
+JOIN watchsize.variant v ON v.id = p.variant_id WHERE v.variant_ref = '126300-0001' ORDER BY first_seen;
+```
 
 ## How it works
 
@@ -116,8 +162,10 @@ and **`mens_spec`** (men's only). Any number can be traced back to the page and 
   | Breitling | AB0137211B1P1 | AB0137211 (dial and strap codes dropped) |
   | Cartier | W2SA0033 | W2SA0033 (each reference is its own) |
 
-* **Fetching** takes one product page per reference (`variants_per_reference` in the config
-  if you want more as a cross-check). If that page is gone, the next variant is used.
+* **Fetching** takes every variant page (`variants_per_reference = 0`), or N per reference if
+  you set a number (1 = dimensions only, the quickest). If a page is gone, the next variant is
+  used. `refresh_after_days = N` re-fetches pages older than N days on each update so price
+  changes are picked up (0 = never; 30 or 90 is plenty — prices change maybe once a year).
   Women's-only collections and, for Omega, case sizes under the cutoff (readable from the
   reference) are skipped *before* fetching to save requests.
 * **Resolving**: `official` = every fetched page for the reference agrees; `conflict` = pages
@@ -141,13 +189,14 @@ and **`mens_spec`** (men's only). Any number can be traced back to the page and 
 | `watchsize unset 126300 lug_width_mm` | remove a manual value |
 | `watchsize reparse` | re-run parsers over cached pages (no network), after a parser fix |
 | `watchsize export --out mens.csv` | men's dataset (`--all` for everything) |
+| `watchsize export --variants --out variants.csv` | one row per men's variant: bracelet, clasp, dial, price + dimensions |
 
 ## Being a polite visitor
 
-* robots.txt is read for every site and honoured: disallowed URLs are skipped and any
-  Crawl-delay is respected (Rolex asks for 2 s).
-* Per site: one request at a time, 4–8 s jittered delay between requests, a 30–90 s break
-  every 50. At most 600 requests per day across all brands (`[fetch]` in `watchsize.toml`).
+* With `respect_robots = true` (the default) robots.txt is read for every site: disallowed URLs
+  are skipped and any Crawl-delay is respected (Rolex asks for 2 s, below the `min_delay_s` anyway).
+* Per site: one request at a time with a jittered delay between requests and a longer break
+  every so often; a daily cap across all brands (all in `[fetch]` in `watchsize.toml`).
 * Requests identify as `watchsize/0.2 (personal research project)`; change `user_agent` if
   you want to add a contact address.
 * If a site answers 403/429/503 or a bot-protection page, that brand stops for the run and the
@@ -176,7 +225,9 @@ product-URL recogniser, product parser), register it in `sources/__init__.py`, a
 `brand` → `reference` (case-level, with `gender`, `is_mens`) ← `variant` (one product page) ·
 `page_fetch` (every request + cache path) · `observation` (values per page) ·
 `reference_attribute` (resolved values, status, manual overrides) · `attribute` (what's tracked,
-units, tolerances) · `scrape_run` · views `reference_spec` (all) and **`mens_spec`**.
+units, tolerances, `level` reference/variant) · `variant_price` (price history) · `scrape_run` ·
+views `reference_spec` / **`mens_spec`** (per reference), `variant_spec` / **`mens_variant_spec`**
+(per variant), `variant_current_price`, `variant_attribute_latest`.
 
 ## Tests
 

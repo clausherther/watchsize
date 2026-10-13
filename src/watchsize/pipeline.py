@@ -122,6 +122,45 @@ def upsert_link(conn, b_id: int, link: ProductLink, b: BrandConfig) -> bool:
     return row["inserted"]
 
 
+def record_price(conn, variant_id: int, amount: float, currency: str, source: str,
+                 fetch_id: int | None, seen_at) -> None:
+    """Price history: extend the current row if the price is unchanged, else start a new one.
+
+    Safe to replay (reparse): an observation already covered by a row with the same price is a
+    no-op, and an observation older than the current row never becomes the current price.
+    A price listed on a sibling's page never replaces a newer one from the variant's own page."""
+    covered = conn.execute(
+        """SELECT 1 FROM variant_price WHERE variant_id = %s AND price = %s AND currency = %s
+             AND %s BETWEEN first_seen AND last_seen LIMIT 1""",
+        (variant_id, amount, currency, seen_at),
+    ).fetchone()
+    if covered:
+        return
+    cur = conn.execute(
+        """SELECT id, price, currency, source, last_seen FROM variant_price WHERE variant_id = %s
+           ORDER BY last_seen DESC, id DESC LIMIT 1""",
+        (variant_id,),
+    ).fetchone()
+    if cur and seen_at < cur["last_seen"]:
+        return                                   # older than what we already know: history only grows forward
+    if cur and float(cur["price"]) == float(amount) and cur["currency"] == currency:
+        conn.execute(
+            """UPDATE variant_price SET last_seen = %s,
+                      source = CASE WHEN %s = 'page' THEN 'page' ELSE source END,
+                      fetch_id = CASE WHEN %s = 'page' THEN %s ELSE fetch_id END
+               WHERE id = %s""",
+            (seen_at, source, source, fetch_id, cur["id"]),
+        )
+        return
+    if cur and source == "sibling" and cur["source"] == "page" and seen_at == cur["last_seen"]:
+        return                                   # same moment: the variant's own page wins
+    conn.execute(
+        """INSERT INTO variant_price (variant_id, price, currency, source, fetch_id, first_seen, last_seen)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (variant_id, amount, currency, source, fetch_id, seen_at, seen_at),
+    )
+
+
 def store_product(conn, b_id: int, variant_id: int, fetch_id: int, p: Product) -> int:
     """Save what a product page says. Returns the number of values stored."""
     ref_id = conn.execute("SELECT reference_id FROM variant WHERE id = %s", (variant_id,)).fetchone()["reference_id"]
@@ -132,14 +171,23 @@ def store_product(conn, b_id: int, variant_id: int, fetch_id: int, p: Product) -
         (p.title, p.gender, p.family, p.discontinued, ref_id),
     )
     conn.execute("DELETE FROM observation WHERE fetch_id = %s", (fetch_id,))
-    for attr, (vnum, vtext, raw) in p.specs.items():
+    values = {**p.specs, **p.variant_specs}
+    for attr, (vnum, vtext, raw) in values.items():
         conn.execute(
             """INSERT INTO observation (fetch_id, reference_id, variant_id, attribute, value_num, value_text, raw)
                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
             (fetch_id, ref_id, variant_id, attr, vnum, vtext, raw),
         )
     conn.execute("UPDATE variant SET status='fetched', last_fetch_id=%s WHERE id=%s", (fetch_id, variant_id))
-    return len(p.specs)
+
+    seen_at = conn.execute("SELECT fetched_at FROM page_fetch WHERE id = %s", (fetch_id,)).fetchone()["fetched_at"]
+    if p.price:
+        record_price(conn, variant_id, p.price[0], p.price[1], "page", fetch_id, seen_at)
+    for vref, (amount, currency) in p.sibling_prices.items():
+        sib = conn.execute("SELECT id FROM variant WHERE brand_id = %s AND variant_ref = %s", (b_id, vref)).fetchone()
+        if sib:
+            record_price(conn, sib["id"], amount, currency, "sibling", fetch_id, seen_at)
+    return len(values)
 
 
 # ====================================================================== network steps
@@ -176,24 +224,31 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
     stats.inc(f"{b.slug}_new_variants", new)
 
 
-def variants_to_fetch(conn, b_id: int, per_ref: int):
-    """Up to `per_ref` not-yet-fetched variants per reference, minus those already fetched."""
+def variants_to_fetch(conn, b_id: int, per_ref: int, refresh_days: int = 0):
+    """Pages to fetch: new variants (up to `per_ref` per reference counting those already fetched;
+    0 = every variant), then, if refresh_days > 0, fetched pages older than that (price checks)."""
     return conn.execute(
         """
         WITH have AS (
             SELECT reference_id, count(*) AS n FROM variant
             WHERE brand_id = %(b)s AND status = 'fetched' GROUP BY reference_id),
-        todo AS (
-            SELECT v.id, v.url, v.variant_ref, v.reference_id,
+        fresh AS (
+            SELECT v.id, v.url, v.variant_ref, v.reference_id, 0 AS prio,
                    row_number() OVER (PARTITION BY v.reference_id ORDER BY v.variant_ref) AS rn,
                    coalesce(h.n, 0) AS have
             FROM variant v LEFT JOIN have h ON h.reference_id = v.reference_id
-            WHERE v.brand_id = %(b)s AND v.status = 'new')
-        SELECT id, url, variant_ref, reference_id FROM todo
-        WHERE rn <= %(per)s - have
-        ORDER BY reference_id, variant_ref
+            WHERE v.brand_id = %(b)s AND v.status = 'new'),
+        stale AS (
+            SELECT v.id, v.url, v.variant_ref, v.reference_id, 1 AS prio, 1 AS rn, 0 AS have
+            FROM variant v JOIN page_fetch f ON f.id = v.last_fetch_id
+            WHERE v.brand_id = %(b)s AND v.status = 'fetched' AND %(days)s > 0
+              AND f.fetched_at < now() - make_interval(days => %(days)s))
+        SELECT id, url, variant_ref, reference_id FROM (
+            SELECT * FROM fresh WHERE %(per)s <= 0 OR rn <= %(per)s - have
+            UNION ALL SELECT * FROM stale) t
+        ORDER BY prio, reference_id, variant_ref
         """,
-        {"b": b_id, "per": per_ref},
+        {"b": b_id, "per": per_ref, "days": refresh_days},
     ).fetchall()
 
 
@@ -203,8 +258,10 @@ def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats,
     src = sources.get(b.slug)
     b_id = brand_id(conn, b.slug)
     done = 0
+    attempted: set[int] = set()          # a refreshed page stays 'fetched'; don't loop on it
     for _round in range(10):
-        todo = variants_to_fetch(conn, b_id, b.variants_per_reference)
+        todo = variants_to_fetch(conn, b_id, b.variants_per_reference, b.refresh_after_days)
+        todo = [v for v in todo if v["id"] not in attempted]
         if limit is not None:
             todo = todo[: max(0, limit - done)]
         if not todo:
@@ -212,6 +269,7 @@ def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats,
         log(f"[{b.slug}] {len(todo)} product pages to fetch")
         progress.set(b.slug, "fetching", 0, len(todo))
         for i, v in enumerate(todo, 1):
+            attempted.add(v["id"])
             _fetch_one(conn, fx, src, b, b_id, v, stats, log)
             done += 1
             progress.step(b.slug)

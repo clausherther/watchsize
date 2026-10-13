@@ -210,10 +210,23 @@ def cmd_status(cfg, conn, args):
                   count(*) AS total
            FROM reference r JOIN brand b ON b.id = r.brand_id CROSS JOIN attribute a
            LEFT JOIN reference_attribute_effective e ON e.reference_id = r.id AND e.attribute = a.name
-           WHERE r.is_mens GROUP BY b.name, a.label, a.sort ORDER BY a.sort, b.name"""
+           WHERE r.is_mens AND a.level = 'reference' GROUP BY b.name, a.label, a.sort ORDER BY a.sort, b.name"""
     ).fetchall()
     for label, grp in itertools.groupby(cov, key=lambda r: r["label"]):
         print(f"  {label:<17}", "  ".join(f"{r['brand']} {r['have']}/{r['total']}" for r in grp))
+    print("\nmen's variant pages fetched, with a value:")
+    vcov = conn.execute(
+        """SELECT brand, count(*) AS total, count(price) AS price, count(strap_type) AS strap,
+                  count(clasp_type) AS clasp, count(dial) AS dial
+           FROM mens_variant_spec WHERE status = 'fetched' GROUP BY brand ORDER BY brand"""
+    ).fetchall()
+    for r in vcov:
+        print(f"  {r['brand']:<17} {r['total']:>4} pages   price {r['price']}  strap {r['strap']}"
+              f"  clasp {r['clasp']}  dial {r['dial']}")
+    priced = conn.execute(
+        "SELECT count(*) AS n FROM mens_variant_spec WHERE price IS NOT NULL AND status <> 'fetched'").fetchone()["n"]
+    if priced:
+        print(f"  (+ {priced} variants priced from a sibling's page without being fetched)")
     today = conn.execute(
         "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
     ).fetchone()["n"]
@@ -257,8 +270,12 @@ def cmd_review(cfg, conn, args):
 
 
 def cmd_export(cfg, conn, args):
-    view = "reference_spec" if args.all else "mens_spec"
-    rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref").fetchall()
+    if args.variants:
+        view = "variant_spec" if args.all else "mens_variant_spec"
+        rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref, variant_ref").fetchall()
+    else:
+        view = "reference_spec" if args.all else "mens_spec"
+        rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref").fetchall()
     out = open(args.out, "w", newline="") if args.out else sys.stdout
     if rows:
         w = csv.DictWriter(out, fieldnames=list(rows[0].keys()))
@@ -314,6 +331,8 @@ def main(argv=None) -> int:
     sp = add("export", cmd_export, "CSV of men's references (--all for everything)")
     sp.add_argument("--out", help="file path (default: stdout)")
     sp.add_argument("--all", action="store_true", help="include non-men's references")
+    sp.add_argument("--variants", action="store_true",
+                    help="one row per variant (bracelet, clasp, dial, price) instead of per reference")
 
     args = p.parse_args(argv)
     cfg = load_config()
