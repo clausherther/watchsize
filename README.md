@@ -10,9 +10,13 @@ Wristwatch specifications, read from the brands' **official websites**, at two l
   straps, buckle width, dial, and the **US list price** with its history. View
   **`mens_variant_spec`**, one row per men's variant, with the reference's dimensions alongside.
 
+Every model is fetched, men's and women's. Each reference is then **labelled** men's or not
+(`is_mens`); the `mens_*` views and exports filter on that label, and `reference_spec` /
+`variant_spec` (or `--all`) have everything.
+
 Stored in the `watchsize` schema of the `projects` Postgres database.
 
-| Brand | Source | Dimensions published | Men's filter |
+| Brand | Source | Dimensions published | Men's label |
 |---|---|---|---|
 | Rolex | rolex.com (sitemap) | diameter only (no thickness, lug-to-lug, lug width) | Rolex's own label: "Man" |
 | Omega | omegawatches.com (catalog pages) | diameter, thickness, lug-to-lug, lug width, weight | diameter ≥ 36 mm |
@@ -41,8 +45,7 @@ What each brand publishes beyond dimensions:
 **Not included:** Blancpain (Akamai "Access Denied" to automated requests, even a normal
 browser on its watch finder), TAG Heuer (Akamai bot challenge on product pages) and
 **Breitling** (Cloudflare "Just a moment..." challenge on every request from your Mac; the
-parser is still there, `enabled = false` in `watchsize.toml`). Cartier's jewellery watches are
-skipped (`skip_families`).
+parser is still there, `enabled = false` in `watchsize.toml`).
 
 ## Setup (once)
 
@@ -166,15 +169,17 @@ JOIN watchsize.variant v ON v.id = p.variant_id WHERE v.variant_ref = '126300-00
   you set a number (1 = dimensions only, the quickest). If a page is gone, the next variant is
   used. `refresh_after_days = N` re-fetches pages older than N days on each update so price
   changes are picked up (0 = never; 30 or 90 is plenty — prices change maybe once a year).
-  Women's-only collections and, for Omega, case sizes under the cutoff (readable from the
-  reference) are skipped *before* fetching to save requests.
+  Every model is fetched regardless of gender.
 * **Resolving**: `official` = every fetched page for the reference agrees; `conflict` = pages
   disagree (most common value used, others kept); `none` = the brand doesn't publish it.
   Manual values (`watchsize set`) always win and survive re-resolving.
-* **Men's**: the brand's own label when it gives one; otherwise case diameter ≥
-  `mens_min_diameter_mm` (36 mm by default, where Rolex itself draws the line), or for
-  rectangular cases case length ≥ `mens_min_length_mm` (33 mm). Change either per brand in
-  `watchsize.toml` and run `watchsize resolve`.
+* **Men's label** (`is_mens`), in this order: the brand's own label when it gives one (Rolex,
+  Longines); not men's if the reference is in one of the brand's `womens_families`
+  (Lady-Datejust, Ladymatic, Clair de Rose, Rendez-Vous, Cartier jewellery watches); otherwise
+  case diameter ≥ `mens_min_diameter_mm` (36 mm by default, where Rolex itself draws the line),
+  or for rectangular cases case length ≥ `mens_min_length_mm` (33 mm). Change any of these per
+  brand in `watchsize.toml` and run `watchsize resolve` — no re-fetch needed, since every model
+  is already in the database.
 
 ## Everyday commands
 

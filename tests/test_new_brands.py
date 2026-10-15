@@ -24,7 +24,7 @@ NEW_ROUTES = {
 
 
 def brands():
-    return [BrandConfig(slug="jlc", name="Jaeger-LeCoultre", skip_families=["rendez-vous"]),
+    return [BrandConfig(slug="jlc", name="Jaeger-LeCoultre", womens_families=["rendez-vous"]),
             BrandConfig(slug="breitling", name="Breitling"),
             BrandConfig(slug="cartier", name="Cartier")]
 
@@ -51,7 +51,7 @@ def test_new_brands_end_to_end(env):
     outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
                                      do_discover=True, do_fetch=True, make_fetcher=FakeFetcher)
     assert outcomes == {"jlc": "done", "breitling": "done", "cartier": "done"}
-    resolve(conn, {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm) for b in cfg.brands})
+    resolve(conn, {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families) for b in cfg.brands})
     spec = {(r["brand"], r["ref"]): r for r in conn.execute("SELECT * FROM reference_spec")}
 
     rev = spec[("Jaeger-LeCoultre", "Q397846J")]
@@ -82,9 +82,20 @@ def test_upgrade_from_001_keeps_data(tmp_path):
     cfg = Config(root=tmp_path, db_url=TEST_DB, cache_dir=tmp_path / "raw", log_dir=tmp_path / "logs",
                  fetch={}, brands=[BrandConfig(slug="rolex", name="Rolex")])
     conn = db.connect(cfg)
-    assert db.migrate(conn) == ["002_rectangular_discontinued", "003_variants_prices"]
+    assert db.migrate(conn) == ["002_rectangular_discontinued", "003_variants_prices", "004_fetch_all_models"]
     assert db.migrate(conn) == []
     assert conn.execute("SELECT ref, discontinued FROM reference").fetchall() == [{"ref": "126300", "discontinued": None}]
     assert conn.execute("SELECT count(*) AS n FROM attribute WHERE name LIKE 'case_%%_mm'").fetchone()["n"] == 3
     conn.execute("SELECT case_width_mm, case_length_mm, discontinued FROM mens_spec")
     conn.close()
+
+
+def test_config_old_skip_families_name_still_works(tmp_path):
+    from watchsize.config import load_config
+    p = tmp_path / "watchsize.toml"
+    p.write_text('[database]\nurl = "x"\n[brand_defaults]\nvariants_per_reference = 0\n'
+                 '[[brand]]\nslug = "rolex"\nname = "Rolex"\nskip_families = ["lady-datejust"]\n'
+                 '[[brand]]\nslug = "jlc"\nname = "JLC"\nwomens_families = ["rendez-vous"]\nvariants_per_reference = 1\n')
+    rolex, jlc = load_config(p).brands
+    assert rolex.womens_families == ["lady-datejust"] and rolex.variants_per_reference == 0
+    assert jlc.womens_families == ["rendez-vous"] and jlc.variants_per_reference == 1

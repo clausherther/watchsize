@@ -35,6 +35,7 @@ ROUTES = {
     T + "/en/watches/black-bay-58": "tudor_collection.html",
     T + "/en/watch-family/daring-watches/m79360n-0024": "tudor_m79360n-0024.html",
     T + "/en/watches/tudor-northflag/m9140g1a0u-0001": "tudor_m9140g1a0u-0001.html",
+    T + "/en/watches/clair-de-rose/m35200-0001": "tudor_m35200-0001.html",
     L + "/en-us/sitemap/products.xml": "longines_sitemap.xml",
     L + "/en-us/p/watch-longines-spirit-pilot-l3-809-4-93-9": "longines_l3-809-4-93-9.html",
     L + "/en-us/p/watch-longines-dolcevita-l5-255-4-71-6": "longines_l5-255-4-71-6.html",
@@ -66,9 +67,9 @@ class FakeFetcher(Fetcher):
 
 def brands():
     return [
-        BrandConfig(slug="rolex", name="Rolex", skip_families=["lady-datejust"]),
-        BrandConfig(slug="omega", name="Omega", skip_families=["ladymatic", "tresor"]),
-        BrandConfig(slug="tudor", name="Tudor", skip_families=["clair-de-rose"]),
+        BrandConfig(slug="rolex", name="Rolex", womens_families=["lady-datejust"]),
+        BrandConfig(slug="omega", name="Omega", womens_families=["ladymatic", "tresor"]),
+        BrandConfig(slug="tudor", name="Tudor", womens_families=["clair-de-rose"]),
         BrandConfig(slug="longines", name="Longines"),
     ]
 
@@ -92,7 +93,7 @@ def run(cfg, conn, fetcher_cls=FakeFetcher, **kw):
     with fetcher_cls(cfg, conn, run_id, log=lambda m: None) as fx:
         blocked = pipeline.run_brands(cfg, conn, fx, cfg.brands, stats, lambda m: None,
                                       do_discover=True, do_fetch=True, **kw)
-    resolve(conn, {b.slug: b.mens_min_diameter_mm for b in cfg.brands})
+    resolve(conn, {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families) for b in cfg.brands})
     return fx, stats, blocked
 
 
@@ -107,18 +108,20 @@ def test_end_to_end(env):
     assert blocked == []
     v = variants(conn)
 
-    # Rolex: one page per case reference, women's family never fetched, missing page -> gone
+    # Rolex: one page per case reference, missing page -> gone. Women's models are fetched too
+    # (this one's page just isn't in the fake site)
     assert v["126300-0001"][0] == "fetched" and v["126300-0002"][0] == "new"
-    assert v["279135RBR-0001"] == ("skipped", "family lady-datejust")
+    assert v["279135RBR-0001"][0] == "gone"
+    assert not any(st == "skipped" for st, _ in v.values())
     assert v["124060-0001"][0] == "gone"
-    # Omega: robots.txt-disallowed catalog never requested; 34 mm skipped before fetching
+    # Omega: robots.txt-disallowed catalog never requested; 34 mm models requested like the rest
     assert not any("ladymatic" in u for u in fx.requests)
-    assert v["220.10.34.20.09.001"] == ("skipped", "34 mm < 36 mm")
+    assert any("22010342009001" in u for u in fx.requests)
     assert v["210.30.42.20.01.001"][0] == "fetched" and v["210.30.42.20.03.001"][0] == "new"
     assert v["210.32.42.20.01.001"][0] == "gone"          # from catalog page 2, page missing
     # Tudor: sibling found via a product page got fetched in the same run
     assert v["9140G1A0U-0001"][0] == "fetched"
-    assert v["35200-0001"] == ("skipped", "family clair-de-rose")
+    assert v["35200-0001"][0] == "fetched"                       # women's family: fetched, labelled below
     # Longines: one per case group; first variant's page missing -> falls back to the next one
     assert v["L3.809.4.93.6"][0] == "gone" and v["L3.809.4.93.9"][0] == "fetched"
     # Rolex robots Crawl-delay honoured
@@ -139,10 +142,12 @@ def test_end_to_end(env):
     mens = {(r["brand"], r["ref"]) for r in conn.execute("SELECT brand, ref FROM mens_spec")}
     assert mens == {("Rolex", "126300"), ("Omega", "210.30.42.20"), ("Tudor", "79360N"),
                     ("Tudor", "9140G1A0U"), ("Longines", "L3.809.4")}
-    # never fetched because the men's pre-filter skipped them -> not men's (rather than unknown)
+    # womens_families: not men's whatever the size, with or without a page; the data is there too
     assert spec[("Rolex", "279135RBR")]["is_mens"] is False
-    assert spec[("Omega", "220.10.34.20")]["is_mens"] is False
-    assert spec[("Tudor", "35200")]["is_mens"] is False
+    assert spec[("Tudor", "35200")]["is_mens"] is False and spec[("Tudor", "35200")]["case_diameter_mm"] is not None
+    assert ("Tudor", "35200") not in mens
+    # pages that went missing and no family rule: unknown
+    assert spec[("Omega", "220.10.34.20")]["is_mens"] is None
     # pages that simply went missing stay unknown
     assert spec[("Rolex", "124060")]["is_mens"] is None
 
@@ -232,14 +237,14 @@ def test_parallel_one_worker_per_site(env):
     stats = pipeline.Stats()
     outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, stats, lambda m: None,
                                      do_discover=True, do_fetch=True, make_fetcher=Slow)
-    resolve(conn, {b.slug: b.mens_min_diameter_mm for b in cfg.brands})
+    resolve(conn, {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families) for b in cfg.brands})
     assert outcomes == {"rolex": "done", "omega": "done", "tudor": "done", "longines": "done"}
     assert all(n == 1 for h, n in peak.items() if h != "_all")     # one request at a time per site
     assert peak["_all"] > 1                                         # ...but sites in parallel
     mens = {(r["brand"], r["ref"]) for r in conn.execute("SELECT brand, ref FROM mens_spec")}
     assert mens == {("Rolex", "126300"), ("Omega", "210.30.42.20"), ("Tudor", "79360N"),
                     ("Tudor", "9140G1A0U"), ("Longines", "L3.809.4")}
-    assert stats.counts["omega_products"] == 1 and stats.counts["tudor_products"] == 2
+    assert stats.counts["omega_products"] == 1 and stats.counts["tudor_products"] == 3   # incl. the women's Clair de Rose
 
 
 def test_parallel_block_and_cap_are_per_brand(env):

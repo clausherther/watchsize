@@ -6,9 +6,10 @@
     none      no page states it (e.g. Rolex thickness) -- fill in with `watchsize set`
   * Overrides (watchsize set) always win; they live in override_* and survive re-resolving.
   * is_mens: the brand's own gender label if it publishes one ('men' -> yes; 'women' or
-    'intermediate' -> no); otherwise case diameter >= the brand's mens_min_diameter_mm, or for
-    rectangular cases (no diameter) case length >= mens_min_length_mm. References whose pages were
-    all skipped by the men's pre-filter (women's family, small size) are not men's.
+    'intermediate' -> no); otherwise not men's if the reference belongs to one of the brand's
+    womens_families; otherwise case diameter >= the brand's mens_min_diameter_mm, or for
+    rectangular cases (no diameter) case length >= mens_min_length_mm. Every model is fetched
+    either way; this only labels them.
 """
 from __future__ import annotations
 
@@ -41,19 +42,19 @@ def pick(values: list, kind: str, tol: float):
 
 
 def resolve(conn, mens_cutoff: dict | None = None, reference_ids: list[int] | None = None) -> dict:
-    """mens_cutoff: {brand slug: diameter_mm} or {brand slug: (diameter_mm, length_mm)}."""
+    """mens_cutoff: {brand slug: diameter_mm | (diameter_mm, length_mm[, womens_families])}."""
     cut = {}
     for slug, v in (mens_cutoff or {}).items():
-        cut[slug] = tuple(v) if isinstance(v, (tuple, list)) else (v, 33.0)
+        v = tuple(v) if isinstance(v, (tuple, list)) else (v,)
+        cut[slug] = (float(v[0]), float(v[1]) if len(v) > 1 else 33.0, [f.lower() for f in (v[2] if len(v) > 2 else [])])
     attrs = {r["name"]: r for r in conn.execute("SELECT * FROM attribute WHERE level = 'reference'")}
     where, params = "", {}
     if reference_ids:
         where, params = "WHERE r.id = ANY(%(ids)s)", {"ids": reference_ids}
     refs = conn.execute(
         f"""SELECT r.id, r.gender, b.slug,
-                   -- every product page was skipped by the men's pre-filter (women's family, small size)
-                   (SELECT bool_and(v.status = 'skipped' AND coalesce(v.skip_reason, '') <> 'robots.txt')
-                      FROM variant v WHERE v.reference_id = r.id) AS prefiltered
+                   lower(concat_ws(' ', r.family, (SELECT string_agg(concat_ws(' ', v.family, v.url), ' ')
+                                                    FROM variant v WHERE v.reference_id = r.id))) AS hay
             FROM reference r JOIN brand b ON b.id = r.brand_id {where}""", params
     ).fetchall()
     ids = [r["id"] for r in refs]
@@ -113,18 +114,18 @@ def resolve(conn, mens_cutoff: dict | None = None, reference_ids: list[int] | No
                 diameter = float(ov["override_num"])
             else:
                 length = float(ov["override_num"])
-        min_d, min_l = cut.get(r["slug"], (36.0, 33.0))
+        min_d, min_l, womens = cut.get(r["slug"], (36.0, 33.0, []))
         g = r["gender"]
         if g == "men":
             is_mens = True
         elif g in ("women", "intermediate"):
             is_mens = False
+        elif any(f in (r["hay"] or "") for f in womens):
+            is_mens = False
         elif diameter is not None:
             is_mens = float(diameter) >= min_d
         elif length is not None:
             is_mens = float(length) >= min_l
-        elif r["prefiltered"]:
-            is_mens = False
         else:
             is_mens = None
         conn.execute("UPDATE reference SET is_mens = %s WHERE id = %s", (is_mens, rid))

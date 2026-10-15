@@ -19,7 +19,9 @@ class BrandConfig:
     refresh_after_days: int = 0                 # re-fetch pages older than this (price changes); 0 = never
     mens_min_diameter_mm: float = 36.0          # used when the brand doesn't publish gender
     mens_min_length_mm: float = 33.0            # same, for rectangular cases (no diameter)
-    skip_families: list[str] = field(default_factory=list)   # e.g. women's-only collections
+    # Collections classified as not men's whatever their size (Lady-Datejust, Cartier jewellery
+    # watches). They are still fetched; this only affects is_mens.
+    womens_families: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -52,6 +54,13 @@ def find_config(start: Path | None = None) -> Path:
     raise FileNotFoundError("watchsize.toml not found (run from the project folder or set WATCHSIZE_CONFIG)")
 
 
+def _brand_args(b: dict) -> dict:
+    b = dict(b)
+    if "skip_families" in b:                    # older name, from when these weren't fetched at all
+        b["womens_families"] = list(b.pop("skip_families")) + list(b.get("womens_families", []))
+    return b
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path or find_config()
     raw = tomllib.loads(path.read_text())
@@ -64,5 +73,5 @@ def load_config(path: Path | None = None) -> Config:
         log_dir=root / paths.get("log_dir", "logs"),
         fetch=raw.get("fetch", {}),
         # [brand_defaults] applies to every [[brand]] block; a brand's own setting wins
-        brands=[BrandConfig(**{**raw.get("brand_defaults", {}), **b}) for b in raw.get("brand", [])],
+        brands=[BrandConfig(**_brand_args({**raw.get("brand_defaults", {}), **b})) for b in raw.get("brand", [])],
     )

@@ -39,7 +39,7 @@ def _brands(cfg, args):
 
 
 def _cutoffs(cfg):
-    return {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm) for b in cfg.brands}
+    return {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families) for b in cfg.brands}
 
 
 def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) -> int:

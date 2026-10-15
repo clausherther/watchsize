@@ -89,17 +89,6 @@ def brand_id(conn, slug: str) -> int:
 
 # ====================================================================== storage
 
-def skip_reason(link: ProductLink, b: BrandConfig) -> str | None:
-    """Men's pre-filter using only what the URL tells us (saves requests)."""
-    hay = f"{link.family or ''} {link.url}".lower()
-    for fam in b.skip_families:
-        if fam.lower() in hay:
-            return f"family {fam}"
-    if link.size_mm is not None and link.size_mm < b.mens_min_diameter_mm:
-        return f"{link.size_mm:g} mm < {b.mens_min_diameter_mm:g} mm"
-    return None
-
-
 def upsert_link(conn, b_id: int, link: ProductLink, b: BrandConfig) -> bool:
     """Record a product page found during discovery. Returns True if it is new."""
     ref_id = conn.execute(
@@ -109,15 +98,14 @@ def upsert_link(conn, b_id: int, link: ProductLink, b: BrandConfig) -> bool:
            RETURNING id""",
         (b_id, link.case_ref, link.family),
     ).fetchone()["id"]
-    reason = skip_reason(link, b)
+    # every model is fetched, whatever its gender; is_mens is decided afterwards in resolve
     row = conn.execute(
-        """INSERT INTO variant (brand_id, reference_id, variant_ref, url, family, status, skip_reason)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """INSERT INTO variant (brand_id, reference_id, variant_ref, url, family, status)
+           VALUES (%s, %s, %s, %s, %s, 'new')
            ON CONFLICT (brand_id, variant_ref) DO UPDATE
              SET last_seen = now(), url = EXCLUDED.url
            RETURNING (xmax = 0) AS inserted""",
-        (b_id, ref_id, link.variant_ref, link.url, link.family,
-         "skipped" if reason else "new", reason),
+        (b_id, ref_id, link.variant_ref, link.url, link.family),
     ).fetchone()
     return row["inserted"]
 
