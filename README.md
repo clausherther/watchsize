@@ -10,6 +10,10 @@ Wristwatch specifications, read from the brands' **official websites**, at two l
   straps, buckle width, dial, and the **US list price** with its history. View
   **`mens_variant_spec`**, one row per men's variant, with the reference's dimensions alongside.
 
+* **Images**: every variant's image links (front, back, side, wrist, ...) read from the same pages,
+  and `watchsize images` downloads each variant's main **front shot** (about 1200 px). The images
+  are the brands' copyrighted material: for personal use only.
+
 Every model is fetched, men's and women's. Each reference is then **labelled** men's or not
 (`is_mens`); the `mens_*` views and exports filter on that label, and `reference_spec` /
 `variant_spec` (or `--all`) have everything.
@@ -181,6 +185,41 @@ JOIN watchsize.variant v ON v.id = p.variant_id WHERE v.variant_ref = '126300-00
   brand in `watchsize.toml` and run `watchsize resolve` — no re-fetch needed, since every model
   is already in the database.
 
+## Images
+
+Image links come free with the product pages: fetch and `reparse` read them from the page (no
+extra requests) into `variant_image`, one row per image with a `role` (`front`, `back`, `side`,
+`wrist`, `lifestyle`, `detail`, `other`), its `position` on the page (the main front shot is 0) and
+the brand's own `label`. Links ask for about 1200 px wherever the image server takes a size.
+
+| Brand | Front shot | Also |
+|---|---|---|
+| Rolex | `upright-c` (800×1180 PNG) | upright with shadow; dial, bezel, lume close-ups; the presentation box |
+| Omega | the main product PNG (1200×1200) | wrist preview; portrait shots (caseback, on the wrist, ...) |
+| Tudor | `upright-cb-with-drop-shadow` (900×1200 PNG) | full bracelet, bracelet close-up; model-page gallery for some |
+| Longines | the `-hero` PNG (1200×1200, ~2.5 MB) | the detailed-view gallery |
+| Jaeger-LeCoultre | the slider's "Front" image (1700×1700 PNG) | back, side |
+| Cartier | the slider's first image (1440×1440 JPEG) | the rest of the slider (angle not labelled: `other`) |
+
+`watchsize images` downloads the main front shot of each variant that has no file yet, to
+`data/images/<brand>/<variant>.<ext>`, recording path, size, width/height and SHA-256 on the row.
+Same manners as page fetching (our own user agent, a 403/429/503 or a page instead of an image
+stops that brand for the run), with its own `[images]` settings: a 3–5 s delay per image server
+and a daily cap of 1,000 downloads, separate from the page budget. The brands' image servers are
+different hosts, so they're visited in turn; a full run of ~3,000 front shots takes a few days at
+that cap. A failed download is tried again the next day. `--mens` for men's only, `--limit N` per brand.
+
+```sql
+SELECT s.brand, s.variant_ref, f.url, f.path
+FROM watchsize.mens_variant_spec s JOIN watchsize.variant_front_image f USING (variant_id);
+-- every image of one variant, as on its latest page
+SELECT role, label, url FROM watchsize.variant_image_current i
+JOIN watchsize.variant v ON v.id = i.variant_id WHERE v.variant_ref = '126300-0001' ORDER BY position;
+```
+`watchsize export --variants` includes `front_image_url` and `front_image_path`; `watchsize status`
+counts links and files per brand. Links that drop off a page are deleted; a downloaded one is kept
+with its file.
+
 ## Everyday commands
 
 | command | what it does |
@@ -194,7 +233,8 @@ JOIN watchsize.variant v ON v.id = p.variant_id WHERE v.variant_ref = '126300-00
 | `watchsize unset 126300 lug_width_mm` | remove a manual value |
 | `watchsize reparse` | re-run parsers over cached pages (no network), after a parser fix |
 | `watchsize export --out mens.csv` | men's dataset (`--all` for everything) |
-| `watchsize export --variants --out variants.csv` | one row per men's variant: bracelet, clasp, dial, price + dimensions |
+| `watchsize export --variants --out variants.csv` | one row per men's variant: bracelet, clasp, dial, price + dimensions, front image |
+| `watchsize images` | download each variant's main front shot to `data/images/<brand>/` (`--mens`, `--limit N`) |
 
 ## Being a polite visitor
 
@@ -222,7 +262,7 @@ launchctl load ~/Library/LaunchAgents/com.watchsize.update.plist
 ## Adding a brand
 
 Add a parser in `src/watchsize/sources/` (see `base.py`: start URLs, listing parser,
-product-URL recogniser, product parser), register it in `sources/__init__.py`, add a
+product-URL recogniser, product parser, image links), register it in `sources/__init__.py`, add a
 `[[brand]]` block to `watchsize.toml`, run `watchsize init`, and add a fixture + test.
 
 ## Schema (watchsize)
@@ -230,9 +270,11 @@ product-URL recogniser, product parser), register it in `sources/__init__.py`, a
 `brand` → `reference` (case-level, with `gender`, `is_mens`) ← `variant` (one product page) ·
 `page_fetch` (every request + cache path) · `observation` (values per page) ·
 `reference_attribute` (resolved values, status, manual overrides) · `attribute` (what's tracked,
-units, tolerances, `level` reference/variant) · `variant_price` (price history) · `scrape_run` ·
+units, tolerances, `level` reference/variant) · `variant_price` (price history) · `variant_image`
+(image links, role, position; downloaded file for front shots) · `scrape_run` ·
 views `reference_spec` / **`mens_spec`** (per reference), `variant_spec` / **`mens_variant_spec`**
-(per variant), `variant_current_price`, `variant_attribute_latest`.
+(per variant), `variant_current_price`, `variant_attribute_latest`, `variant_image_current`,
+`variant_front_image`.
 
 ## Tests
 

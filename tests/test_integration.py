@@ -333,3 +333,83 @@ def test_variants_prices_and_history(env):
     assert "men's variant pages fetched" in text and "126300-0001" in text and "strap_type" in text
     with pytest.raises(SystemExit):
         review.set_override(conn, rid, "strap_type", "rubber", None)
+
+
+def test_image_links_and_downloads(env, tmp_path):
+    import struct
+    from types import SimpleNamespace
+
+    from watchsize import images
+    from watchsize.sources import SOURCES, Image
+
+    cfg, conn = env
+    run(cfg, conn)
+    vid = {r["variant_ref"]: r for r in conn.execute("SELECT id, variant_ref, last_fetch_id FROM variant")}
+
+    # links from a product page: the main front shot is position 0 and the variant's front image
+    dj = vid["126300-0001"]
+    url = R + "/en-us/watches/datejust/m126300-0001"
+    found = SOURCES["rolex"].parse_images(url, (FX / "rolex_m126300-0001_images.html").read_text())
+    assert pipeline.store_images(conn, dj["id"], dj["last_fetch_id"], found) == 5
+    front = conn.execute("SELECT * FROM variant_front_image WHERE variant_id = %s", (dj["id"],)).fetchone()
+    assert front["url"] == found[0].url and "/upright-c/m126300-0001" in front["url"] and front["path"] is None
+
+    # stored again with fewer links (reparse after a page change): gone links are dropped,
+    # unless downloaded, in which case the row and file stay but leave the current set
+    conn.execute("UPDATE variant_image SET path = 'rolex/x.png' WHERE url = %s", (found[1].url,))
+    pipeline.store_images(conn, dj["id"], dj["last_fetch_id"], found[:1])
+    rows = {r["url"]: r for r in conn.execute("SELECT * FROM variant_image WHERE variant_id = %s", (dj["id"],))}
+    assert set(rows) == {found[0].url, found[1].url} and rows[found[1].url]["fetch_id"] is None
+    assert [r["url"] for r in conn.execute("SELECT url FROM variant_image_current WHERE variant_id = %s",
+                                           (dj["id"],))] == [found[0].url]
+    conn.execute("DELETE FROM variant_image")
+
+    # downloads: one image per brand server, in turn; a page instead of an image = blocked
+    png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 800, 1180) + b"\x08\x06\x00\x00\x00"
+    served = {"https://img.rolex.test/f.png": (200, png, "image/png"),
+              "https://img.omega.test/f.png": (200, b"<html>Access Denied</html>", "text/html"),
+              "https://img.tudor.test/f.png": (404, b"", "text/html")}
+    for ref, u in (("126300-0001", "https://img.rolex.test/f.png"), ("210.30.42.20.01.001", "https://img.omega.test/f.png"),
+                   ("79360N-0024", "https://img.tudor.test/f.png")):
+        v = vid[ref]
+        pipeline.store_images(conn, v["id"], v["last_fetch_id"], [Image(u, "front", "main"), Image(u + "?b", "back")])
+    conn.commit()
+
+    class FakeClient:
+        def __init__(self):
+            self.requests = []
+
+        def get(self, u):
+            self.requests.append(u)
+            status, body, ctype = served[u]
+            return SimpleNamespace(status_code=status, content=body, headers={"content-type": ctype})
+
+        def close(self):
+            pass
+
+    class FakeDownloader(images.ImageDownloader):
+        def __enter__(self):
+            self.client = FakeClient()
+            return self
+
+    cfg.images_dir = tmp_path / "images"
+    cfg.images = {"min_delay_s": 0, "max_delay_s": 0, "daily_cap": 10}
+    cfg.fetch["respect_robots"] = False
+    todo = images.to_download(conn, ["rolex", "omega", "tudor"])
+    assert sorted(r["url"] for r in todo) == sorted(served)              # front shots only
+    with FakeDownloader(cfg, conn, log=lambda m: None) as dl:
+        counts = dl.run(todo)
+    assert counts["rolex"]["ok"] == 1 and counts["omega"]["blocked"] == 1 and counts["tudor"]["missing"] == 1
+    assert counts["omega"]["stopped"] == 1
+    got = conn.execute("SELECT * FROM variant_image WHERE url = 'https://img.rolex.test/f.png'").fetchone()
+    assert got["path"] == "rolex/126300-0001.png" and (got["width"], got["height"]) == (800, 1180)
+    assert (cfg.images_dir / got["path"]).read_bytes() == png and got["sha256"] and got["downloaded_at"]
+    bad = conn.execute("SELECT error FROM variant_image WHERE url = 'https://img.omega.test/f.png'").fetchone()
+    assert bad["error"].startswith("blocked")
+    # failures wait until tomorrow; the daily cap counts attempts
+    assert images.to_download(conn, ["rolex", "omega", "tudor"]) == []
+    conn.execute("UPDATE variant_image SET attempted_at = now() - interval '2 days' WHERE path IS NULL")
+    cfg.images["daily_cap"] = 2                       # the rolex download still counts for today: 1 left
+    with FakeDownloader(cfg, conn, log=lambda m: None) as dl:
+        counts = dl.run(images.to_download(conn, ["rolex", "omega", "tudor"]))
+    assert sum(sum(v for k, v in c.items() if k not in ("total", "stopped")) for c in counts.values()) == 1

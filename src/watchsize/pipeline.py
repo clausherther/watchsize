@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from . import sources
 from .config import BrandConfig, Config
 from .fetch import Blocked, DailyCapReached, Fetcher, Stopped, cache_read
-from .sources import Product, ProductLink
+from .sources import Image, Product, ProductLink
 
 
 @dataclass
@@ -178,6 +178,26 @@ def store_product(conn, b_id: int, variant_id: int, fetch_id: int, p: Product) -
     return len(values)
 
 
+def store_images(conn, variant_id: int, fetch_id: int, images: list[Image]) -> int:
+    """Save the image links a product page shows (main front shot first). Links no longer on
+    the page are dropped, unless their file was downloaded. Returns the number of links."""
+    for pos, im in enumerate(images):
+        conn.execute(
+            """INSERT INTO variant_image (variant_id, url, role, position, label, fetch_id)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (variant_id, url) DO UPDATE
+                 SET role = EXCLUDED.role, position = EXCLUDED.position, label = EXCLUDED.label,
+                     fetch_id = EXCLUDED.fetch_id""",
+            (variant_id, im.url, im.role, pos, im.label, fetch_id),
+        )
+    urls = [im.url for im in images]
+    conn.execute("DELETE FROM variant_image WHERE variant_id = %s AND url <> ALL(%s) AND path IS NULL",
+                 (variant_id, urls))
+    conn.execute("UPDATE variant_image SET fetch_id = NULL WHERE variant_id = %s AND url <> ALL(%s)",
+                 (variant_id, urls))        # downloaded, no longer on the page: kept with its file
+    return len(images)
+
+
 # ====================================================================== network steps
 
 def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=print,
@@ -282,6 +302,7 @@ def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
             stats.inc(f"{b.slug}_parse_errors")
         else:
             store_product(conn, b_id, v["id"], page.fetch_id, p)
+            store_images(conn, v["id"], page.fetch_id, src.parse_images(v["url"], page.html))
             stats.inc(f"{b.slug}_products")
             for link in p.related:
                 stats.inc(f"{b.slug}_new_variants", upsert_link(conn, b_id, link, b))
@@ -388,10 +409,12 @@ def reparse(cfg: Config, conn, b: BrandConfig, stats: Stats) -> None:
         (b_id,),
     ).fetchall()
     for r in rows:
-        p = src.parse_product(r["url"], cache_read(cfg.cache_dir, r["cache_path"]))
+        html = cache_read(cfg.cache_dir, r["cache_path"])
+        p = src.parse_product(r["url"], html)
         if p is None:
             stats.inc(f"{b.slug}_parse_errors")
             continue
         store_product(conn, b_id, r["id"], r["fetch_id"], p)
+        stats.inc(f"{b.slug}_images", store_images(conn, r["id"], r["fetch_id"], src.parse_images(r["url"], html)))
         stats.inc(f"{b.slug}_reparsed")
     conn.commit()

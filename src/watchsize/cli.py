@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import db, pipeline, review, sources, ui
+from . import db, images, pipeline, review, sources, ui
 from .config import load_config
 from .fetch import Blocked, make_fetcher
 from .resolve import resolve
@@ -181,6 +181,34 @@ def cmd_reparse(cfg, conn, args):
     print("resolved:", resolve(conn, _cutoffs(cfg)))
 
 
+def cmd_images(cfg, conn, args):
+    """Download the main front shot of each variant that doesn't have its file yet."""
+    log = Logger(cfg, "images")
+    run_id = db.start_run(conn, "images", vars(args))
+    slugs = [b.slug for b in _brands(cfg, args)]
+    reason, code, counts = "done", 0, {}
+    try:
+        rows = images.to_download(conn, slugs, args.mens)
+        with images.ImageDownloader(cfg, conn, log) as dl:
+            counts = dl.run(rows, args.limit)
+        stopped = [s for s, c in counts.items() if c.get("stopped")]
+        if stopped:
+            reason = "stopped: " + ", ".join(stopped)
+    except KeyboardInterrupt:
+        reason, code = "interrupted", 130
+        log("interrupted")
+    except Exception as e:
+        reason, code = f"error: {e}", 1
+        log(traceback.format_exc())
+    finally:
+        db.finish_run(conn, run_id, reason, counts)
+    for slug, c in counts.items():
+        log(f"[{slug}] " + ", ".join(f"{k} {v}" for k, v in c.items() if k != "stopped"))
+    log(f"files in {cfg.images_dir}; run ended: {reason}")
+    log(f"log: {log.path}")
+    return code
+
+
 def cmd_resolve(cfg, conn, args):
     print("resolved:", resolve(conn, _cutoffs(cfg)))
 
@@ -227,6 +255,17 @@ def cmd_status(cfg, conn, args):
         "SELECT count(*) AS n FROM mens_variant_spec WHERE price IS NOT NULL AND status <> 'fetched'").fetchone()["n"]
     if priced:
         print(f"  (+ {priced} variants priced from a sibling's page without being fetched)")
+    print("\nimages (variants with a front shot link / downloaded / failed):")
+    for r in conn.execute(
+        """SELECT b.name, count(f.variant_id) AS linked, count(f.path) AS files,
+                  count(*) FILTER (WHERE f.path IS NULL AND i.error IS NOT NULL) AS failed,
+                  count(DISTINCT v.id) AS variants
+           FROM brand b JOIN variant v ON v.brand_id = b.id AND v.status = 'fetched'
+           LEFT JOIN variant_front_image f ON f.variant_id = v.id
+           LEFT JOIN variant_image i ON i.id = f.image_id
+           GROUP BY b.name ORDER BY b.name"""
+    ):
+        print(f"  {r['name']:<17} {r['linked']:>4}/{r['variants']:<4} {r['files']:>5} {r['failed']:>5}")
     today = conn.execute(
         "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
     ).fetchone()["n"]
@@ -272,7 +311,11 @@ def cmd_review(cfg, conn, args):
 def cmd_export(cfg, conn, args):
     if args.variants:
         view = "variant_spec" if args.all else "mens_variant_spec"
-        rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref, variant_ref").fetchall()
+        rows = conn.execute(
+            f"""SELECT s.*, f.url AS front_image_url, f.path AS front_image_path
+                FROM {view} s LEFT JOIN variant_front_image f ON f.variant_id = s.variant_id
+                ORDER BY brand, family, ref, variant_ref"""
+        ).fetchall()
     else:
         view = "reference_spec" if args.all else "mens_spec"
         rows = conn.execute(f"SELECT * FROM {view} ORDER BY brand, family, ref").fetchall()
@@ -313,6 +356,9 @@ def main(argv=None) -> int:
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")
     add("reparse", cmd_reparse, "re-run parsers over cached pages (no network), then resolve")
+    sp = add("images", cmd_images, "download each variant's main front shot (links come from fetched pages)")
+    sp.add_argument("--limit", type=int, help="max images per brand this run")
+    sp.add_argument("--mens", action="store_true", help="men's references only")
     add("resolve", cmd_resolve, "recompute values and the men's flag from stored observations")
     add("status", cmd_status, "counts per brand, coverage per attribute, recent runs")
     sp = add("show", cmd_show, "everything about one reference (case ref or full variant code)")

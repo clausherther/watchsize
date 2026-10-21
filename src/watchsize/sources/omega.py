@@ -7,6 +7,8 @@ Product URL ends in the 14-digit reference: ...-21030422001001 = 210.30.42.20.01
   (210.30.42.20 = line, case/bracelet material, size, movement); dial (01) and variant (001) vary.
 Product page: <dd class="technical-data-value" data-code="watch_thickness"> etc.
 Omega publishes no gender; the men's filter uses case size.
+Images: /media/catalog/product/o/m/<slug>-<14 digits>[-<kind>]-<6 hex>.png, sized with ?w=N.
+No kind = the front shot; -portrait-N (caseback, wrist, ...), -head-watch, -watch-wrist.
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from bs4 import BeautifulSoup
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import IMAGE_WIDTH, Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.omegawatches.com"
 _PRODUCT = re.compile(r"^https://www\.omegawatches\.com/en-us/watch-omega-([a-z0-9-]+?)-(\d{14})/?$")
@@ -114,3 +116,18 @@ class Omega(Source):
         fill_strap(vspecs, g("strap_materials"), g("strap_clasp_type"), dial=g("watch_dial"))
         return Product(variant_ref=variant, case_ref=variant[:12], title=title, family=link.family,
                        gender=None, specs=specs, variant_specs=vspecs, price=price, sibling_prices=siblings)
+
+    def parse_images(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return []
+        d14 = link.variant_ref.replace(".", "")
+        images = []
+        # (/cache/<hash>/ copies are the same files resized; the plain path is the original)
+        for m in re.finditer(r"https://www\.omegawatches\.com/media/catalog/product/(?:cache/[0-9a-f]+/)?"
+                             r"([a-z0-9]/[a-z0-9]/[a-z0-9_-]+?-" + d14 + r"(?:-([a-z0-9_-]+?))?-[0-9a-f]{6}\.(?:png|jpe?g))",
+                             html):
+            kind = m.group(2)
+            role = "front" if kind is None else "wrist" if kind == "watch-wrist" else "other"
+            images.append(Image(f"{BASE}/media/catalog/product/{m.group(1)}?w={IMAGE_WIDTH}", role, kind or "main"))
+        return ordered_images(images)

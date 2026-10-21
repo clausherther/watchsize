@@ -14,6 +14,8 @@ Product page:
     pairs (MOVEMENT TYPE, Thickness = *movement* thickness, ignored, Power reserve ...)
   [data-cy=product-tags] contains "Out of collection" for discontinued references.
 JLC publishes no lug width and no gender on the page.
+Images: img.jaeger-lecoultre.com/<size preset>/[o-dpr-2/]<40 hex>.jpg; the page's slider has
+<img alt="Front|Back|Side product image of the watch Q...">; og:image is the front (a few pages have no slider).
 """
 from __future__ import annotations
 
@@ -23,13 +25,16 @@ from bs4 import BeautifulSoup
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.jaeger-lecoultre.com"
 _PRODUCT = re.compile(
     r"^https://www\.jaeger-lecoultre\.com/us-en/watches/([a-z0-9-]+)/(?:[a-z0-9-]+/)*[a-z0-9-]+-q(\d{6,7}[a-z]?)/?$",
     re.I,
 )
+
+_IMG = "https://img.jaeger-lecoultre.com/product-grid-hero-xl-4/o-dpr-2/{}.jpg"    # 1700 px square
+_IMG_HASH = re.compile(r"img\.jaeger-lecoultre\.com/([a-z0-9-]+)/(?:o-dpr-2/)?([0-9a-f]{40})\.jpg")
 
 
 def _lines(el) -> list[str]:
@@ -154,3 +159,21 @@ class JaegerLeCoultre(Source):
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
                        family=link.family, gender=None, specs=specs, discontinued=discontinued,
                        variant_specs=vspecs, price=price)
+
+    def parse_images(self, url, html):
+        if not self.link_for(url):
+            return []
+        soup = BeautifulSoup(html, "lxml")
+        images = []
+        for img in soup.find_all("img", alt=re.compile(r"^\w+ product image of the watch")):
+            m = _IMG_HASH.search(img.get("data-src") or img.get("src") or "")
+            if m and m.group(1).startswith(("product-slider", "product-grid")):   # not cards of other watches
+                view = img["alt"].split()[0]
+                role = view.lower() if view.lower() in ("front", "back", "side") else "other"
+                images.append(Image(_IMG.format(m.group(2)), role, view))
+        # og:image: usually the slider's front again; the only front on pages without a slider
+        og = soup.find("meta", property="og:image")
+        m = _IMG_HASH.search(og.get("content", "")) if og else None
+        if m:
+            images.append(Image(_IMG.format(m.group(2)), "front", "og:image"))
+        return ordered_images(images)

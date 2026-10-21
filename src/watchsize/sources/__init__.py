@@ -1,4 +1,4 @@
-from .base import Listing, Product, ProductLink, Source
+from .base import IMAGE_ROLES, Image, Listing, Product, ProductLink, Source
 from .breitling import Breitling
 from .cartier import Cartier
 from .jlc import JaegerLeCoultre

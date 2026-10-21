@@ -8,6 +8,7 @@ url = "postgresql://localhost:5432/projects"
 [paths]
 cache_dir = "data/raw"           # gzipped HTML of every page fetched
 log_dir = "logs"
+images_dir = "data/images"       # front shots downloaded by `watchsize images`, one folder per brand
 
 [fetch]
 parallel_brands = true           # one worker per brand site; each site still gets one request at a time
@@ -20,6 +21,14 @@ long_pause_every = 100            # every ~N requests take a longer break
 long_pause_s = [10, 30]
 daily_page_cap = 1600             # hard cap on requests per calendar day, all brands combined (shared by the workers)
 respect_robots = false            # skip any URL the site's robots.txt disallows
+
+[images]
+# `watchsize images` downloads each variant's main front shot (about 1200 px) from the brands'
+# image servers. Its own pacing and cap, separate from the page budget above; the user agent and
+# respect_robots come from [fetch]. The images are the brands' material: personal use only.
+min_delay_s = 3                  # jittered delay between requests to the same image server
+max_delay_s = 5
+daily_cap = 1000                 # download attempts per calendar day, all brands combined
 
 [brand_defaults]
 # Applies to every [[brand]] block below; a setting inside a brand block wins.

@@ -1,6 +1,7 @@
 """What every brand source provides. Sources only parse; they never touch the network or DB."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 Spec = tuple  # (value_num | None, value_text | None, raw text)
@@ -37,6 +38,51 @@ class Product:
     sibling_prices: dict[str, tuple] = field(default_factory=dict)  # variant_ref -> (amount, currency)
 
 
+# What an image shows. 'front' is the plain upright product shot (the one `watchsize images`
+# downloads); 'detail' is a close-up (dial, bezel, lume); 'other' is a product shot whose angle
+# the page doesn't tell us.
+IMAGE_ROLES = ("front", "back", "side", "wrist", "lifestyle", "detail", "other")
+IMAGE_WIDTH = 1200       # where the brand's image server takes a size, links ask for about this
+
+
+@dataclass
+class Image:
+    url: str                         # absolute, at about IMAGE_WIDTH where the server allows it
+    role: str                        # one of IMAGE_ROLES
+    label: str | None = None         # the brand's own name for the shot (path segment, alt text)
+
+
+def ordered_images(images: list[Image]) -> list[Image]:
+    """Drop repeated URLs and put the fronts first (the first one is the main front shot);
+    otherwise keep the page's order."""
+    seen, out = set(), []
+    for im in images:
+        if im.url not in seen:
+            seen.add(im.url)
+            out.append(im)
+    return sorted(out, key=lambda im: im.role != "front")
+
+
+def cloudinary_by_kind(html: str, pattern: str) -> dict[str, str]:
+    """Rolex and Tudor serve images from Cloudinary: .../image/upload/<transforms>/v1/.../<kind>/<file>.
+    `pattern` matches one URL with the kind as group 1. Returns {kind: url at IMAGE_WIDTH}, in page
+    order, preferring a sized plain transform over the page's landscape/portrait 'cover' crops
+    and over the unsized original (which gets the sites' own c_limit,w_N transform added)."""
+    found: dict[str, list[str]] = {}
+    for m in re.finditer(pattern, html):
+        found.setdefault(m.group(1), []).append(m.group(0))
+    out = {}
+    for kind, urls in found.items():
+        best = min(urls, key=lambda u: (not re.search(r"\bw_\d+", u), "cover" in u,
+                                        "landscape" in u or "portrait" in u))
+        if re.search(r"\bw_\d+", best):
+            best = re.sub(r"\bw_\d+", f"w_{IMAGE_WIDTH}", best)
+        else:
+            best = best.replace("/image/upload/", f"/image/upload/c_limit,w_{IMAGE_WIDTH}/", 1)
+        out[kind] = best.replace("http://", "https://", 1)
+    return out
+
+
 class Source:
     slug: str = ""
     name: str = ""
@@ -54,6 +100,10 @@ class Source:
 
     def parse_product(self, url: str, html: str) -> Product | None:
         raise NotImplementedError
+
+    def parse_images(self, url: str, html: str) -> list[Image]:
+        """Image links of this product page's own watch, main front shot first."""
+        return []
 
 
 def fill_strap(vspecs: dict, strap_text: str | None, clasp_text: str | None = None,

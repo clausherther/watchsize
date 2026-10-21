@@ -14,6 +14,10 @@ US price (the UK pages show £; US pages exist only for some references).
 
 Note: in testing, cartier.com refused plain (non-browser) HTTP clients. If that happens from
 your machine too, `watchsize probe` will show it and the brand is skipped like any blocked site.
+
+Images: /dam/rcq/car/.../<id>.jpeg.transform.<rendition>.jpeg|png; the product slider
+(.car-pdp__productImg-track) lists them in order, the first (= og:image) being the front.
+The page says nothing about the angle of the others. Rendition carprodcardhd is 1440 px.
 """
 from __future__ import annotations
 
@@ -23,7 +27,7 @@ from bs4 import BeautifulSoup
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.cartier.com"
 _PRODUCT = re.compile(r"^https://www\.cartier\.com/en-gb/watches/collections/([a-z0-9-]+)/[a-z0-9-]+-CR([A-Z0-9]{8})/?$")
@@ -117,3 +121,18 @@ class Cartier(Source):
             title = V.clean(h1.get_text(" ") + (f", {size.group(1)}" if size else "") + f" {link.variant_ref}")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
                        family=link.family, gender=None, specs=specs, variant_specs=vspecs)
+
+    def parse_images(self, url, html):
+        if not self.link_for(url):
+            return []
+        soup = BeautifulSoup(html, "lxml")
+        paths = []
+        og = soup.find("meta", property="og:image")
+        track = soup.select_one(".car-pdp__productImg-track")
+        for el in ([og] if og else []) + (track.find_all(["img", "source"]) if track else []):
+            v = el.get("content") or el.get("data-src") or el.get("srcset") or ""
+            m = re.search(r"(/dam/[^\s\"'?]+?\.transform\.)carprodcard\.(jpeg|png)", v)
+            if m:
+                paths.append(f"{BASE}{m.group(1)}carprodcardhd.{m.group(2)}")
+        paths = list(dict.fromkeys(paths))
+        return ordered_images([Image(u, "front" if i == 0 else "other", f"slide-{i + 1}") for i, u in enumerate(paths)])

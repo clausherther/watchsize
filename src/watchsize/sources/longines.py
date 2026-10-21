@@ -10,6 +10,9 @@ ProductPageAdditionalDocument for the page's url_key), e.g.
   "mvt_fct_calibre_name":"L888.4","description_genre":null
 Coded fields (water resistance, gender) are looked up in the attribute_options lists on the same page.
 Power reserve only appears in the description text ("power reserve up to 72 hours").
+Images: api.ecom.longines.com/media/catalog/product/x/y/<name>-l3-809-4-93-9-<kind>.png|jpg, sized with ?w=N:
+<hex>-hero is the front shot, detailed-view-<W>x<H>-<n>-<hex> the gallery. The page's media_gallery also lists
+images it doesn't show ("disabled":true: a 1024x1024 packshot, Google feed images, thumbnails); those are skipped.
 """
 from __future__ import annotations
 
@@ -18,11 +21,16 @@ import re
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import IMAGE_WIDTH, Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.longines.com"
 _PRODUCT = re.compile(r"^https://www\.longines\.com/en-us/p/watch-longines-([a-z0-9-]+?)-(l\d)-(\d{3})-(\d)-(\d{2})-(\d)/?$", re.I)
 _GENDER = {"male": "men", "female": "women", "unisex": "unisex"}
+_IMAGE_KINDS = [                                    # (kind after the reference, role, label)
+    (r"[0-9a-f]{6}-hero", "front", "hero"),
+    (r"detailed-view-\d+x\d+-(\d+)-[0-9a-f]{6}", "other", "detailed-view-{}"),
+    (r"nightmode-image-[0-9a-f]{6}", "detail", "nightmode"),
+]
 
 
 def _field(rec: str, name: str) -> str | None:
@@ -142,3 +150,20 @@ class Longines(Source):
             title = V.clean(f"{m.group(1).title()} {link.variant_ref}")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
                        family=link.family, gender=gender, specs=specs, variant_specs=vspecs, price=price)
+
+    def parse_images(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return []
+        dashed = link.variant_ref.lower().replace(".", "-")
+        found = []
+        for m in re.finditer(r"https://api\.ecom\.longines\.com/media/catalog/product/[a-z0-9]/[a-z0-9]/"
+                             r"[a-z0-9_-]*?-" + dashed + r"-([a-z0-9_-]+?)\.(?:png|jpe?g)", html):
+            found.append((m.group(0), m.group(1)))
+        images = []
+        for pattern, role, label in _IMAGE_KINDS:          # in this order: the hero shot first
+            for u, kind in found:
+                k = re.fullmatch(pattern, kind)
+                if k:
+                    images.append(Image(f"{u}?w={IMAGE_WIDTH}", role, label.format(*k.groups())))
+        return ordered_images(images)

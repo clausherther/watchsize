@@ -36,24 +36,15 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
 - Reference = case-level (dimensions, movement); variant = one product page (bracelet, clasp,
   dial, price). Variant attributes have `attribute.level = 'variant'` and aren't resolved.
 
-## Next up: watch images (planned, not started)
-Agreed plan: (1) store image links per variant in a new `variant_image` table (variant_id, url,
-role: front/back/side/wrist/lifestyle, position), parsed from cached pages via `reparse`, so no
-new requests; (2) then a separate `watchsize images` command that downloads **front shots only**
-(about 1200 px) to `data/images/<brand>/` with its own pacing and daily cap, storing path,
-width/height and checksum. Images are the brands' copyrighted material: personal use only.
-
-What a scan of the cached pages showed (Oct 2026):
-- Rolex: ld+json `image` / og:image =
-  `media.rolex.com/.../t_v7-cover-majesty-landscape/c_limit,w_N/.../upright-c/m<ref>` (front);
-  also `upright-c-shadow`. Cloudinary: width set by `w_N`.
-- Omega: `/media/catalog/product/.../<slug>-<sku>-<hash>.png` (main = front), plus
-  `-portrait-1..5-` and `-watch-wrist-`. og:image is the front.
-- Tudor: ld+json / og:image `media.tudorwatch.com/.../upright-cb-with-drop-shadow/tudor-m<ref>`
-  (Cloudinary). Full PNG at `/image/upload/v1/catalogue/.../tudor-m<ref>.png`.
-- Longines: ld+json ImageObject `...-hero.png` (front); gallery `l<ref>-google-gallery-*.jpg`.
-  Ignore `swatch-image` and caliber images.
-- JLC: `<img alt="Front product image of the watch Q...">`, "Back product image ...", etc. on
-  `img.jaeger-lecoultre.com/product-slider-*/<hash>.jpg`. og:image is the boxed front.
-- Cartier: og:image / ld+json `/dam/rcq/...jpeg.transform.carprodcard.jpeg` (front card).
-  Gallery not checked yet.
+## Images (done Oct 2026)
+- `variant_image` (sql/005): one row per image link on a variant's page, role/position/label, filled by
+  fetch and reparse via `Source.parse_images()`. Only the main front shot (position 0) is downloaded,
+  by `watchsize images` (src/watchsize/images.py), with its own `[images]` pacing and daily cap.
+- What each brand serves and how the front is chosen is in each source's module docstring; roles were
+  checked against real images. Longines' page JSON marks images it doesn't show `"disabled":true`;
+  those are skipped. Tudor's front has an award badge baked in for some models (that's their image).
+- Image servers stall on an image-only `Accept` header (Omega, Longines); the downloader sends the
+  same headers as page fetching.
+- Images are the brands' copyrighted material: personal use only. Don't add sharing or publishing.
+- Image fixtures (`tests/fixtures/*_images.html`) are the image markup cut from real cached pages,
+  including other watches' images as distractors.

@@ -7,6 +7,8 @@ are also scanned for product links:
 Product page: "Watch Specifications" sections, each <h3> heading followed by <p> lines:
   Case: "41mm stainless steel case ...", "Lugs: 22mm lug width", "Case thickness: 14.4mm"
 Tudor publishes no lug-to-lug and no gender; the men's filter uses case size.
+Images: Cloudinary, media.tudorwatch.com/image/upload/<transforms incl. w_N>/v1/catalogue/<id>/<kind>/tudor-m<variant>,
+plus for some models a gallery under tudorwatch/watches/model-page/m<variant>/gallery/.
 """
 from __future__ import annotations
 
@@ -17,11 +19,19 @@ from bs4 import BeautifulSoup
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import (Image, Listing, Product, ProductLink, Source, cloudinary_by_kind, fill_strap,
+                   ordered_images, put_num, put_text)
 
 BASE = "https://www.tudorwatch.com"
 _PRODUCT = re.compile(r"^https://www\.tudorwatch\.com/en/(watches|watch-family)/([a-z0-9-]+)/m([0-9a-z]+)-(\d{4})/?$", re.I)
 _COLLECTION = re.compile(r"^https://www\.tudorwatch\.com/en/watches/[a-z0-9-]+/?$")
+_IMAGE_ROLES = {
+    "upright-cb-with-drop-shadow": "front",            # every page; the main product shot
+    "upright-cb-centred-with-drop-shadow": "front",
+    "upright-cb-for-theme": "front",
+    "upright-ob": "front",                             # upright with the whole bracelet open
+    "bracelet-c": "detail",
+}
 _HREF = re.compile(r'href="((?:https://www\.tudorwatch\.com)?/en/(?:watches|watch-family)/[a-z0-9-]+/m[0-9a-z]+-\d{4})"', re.I)
 
 
@@ -144,3 +154,20 @@ class Tudor(Source):
                        family=link.family, gender=None, specs=specs,
                        related=[l for l in self._links(html) if l.variant_ref != link.variant_ref],
                        variant_specs=vspecs, price=price, sibling_prices=prices)
+
+    def parse_images(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return []
+        html = html.replace("\\/", "/")
+        ref = re.escape(link.variant_ref.lower())
+        # (the site menu shows other watches' catalogue images; skip anything under /menu/)
+        by_kind = cloudinary_by_kind(html, r"https://media\.tudorwatch\.com/image/upload/(?:(?!/menu/)[^\s\"'<>])*?"
+                                           r"/catalogue/[a-z0-9]+/([a-z0-9-]+)/tudor-m" + ref + r"(?![\w-])")
+        gallery = cloudinary_by_kind(html, r"https?://media\.tudorwatch\.com/image/upload/[^\s\"'<>]*?"
+                                           r"/model-page/m" + ref + r"/gallery/([a-z0-9_-]+?)(?:\.jpe?g)?(?![\w.-])")
+        known = [k for k in _IMAGE_ROLES if k in by_kind]
+        images = [Image(by_kind[k], _IMAGE_ROLES.get(k, "other"), k)
+                  for k in known + [k for k in by_kind if k not in _IMAGE_ROLES]]
+        images += [Image(u, "lifestyle", k) for k, u in gallery.items()]
+        return ordered_images(images)
