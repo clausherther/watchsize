@@ -56,8 +56,12 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
 ## Size comparison (Oct 2026)
 - `watchsize calibrate` (src/watchsize/calibrate.py, sql/006) measures the case in each front shot:
   axis_x, center_y, case_width_px, px_per_mm, calibration ok/doubtful/failed + note. Pillow and numpy
-  are dependencies for this. `watchsize compare` (compare.py + web/compare.html) serves the page on
-  127.0.0.1 only; it computes px/mm from the current published size, so `watchsize set` fixes apply.
+  are dependencies for this. `watchsize compare` (compare.py) serves on 127.0.0.1 only: the gallery
+  web/home.html at `/`, the comparison web/compare.html at `/compare` (embedded in the gallery with
+  `#...&embed=1`; they talk by postMessage and share settings in localStorage key "watchsize-compare").
+  px/mm comes from the current published size, so `watchsize set` fixes apply. calibrate also makes
+  480 px WebP thumbnails in data/thumbs/ for the gallery (same proportions, so the originals'
+  measurements place them).
 - Rolex, JLC, Longines and Tudor shoot at one scale per brand; that's the sanity check, not the
   calibration (Tudor frames its small watches ~10% larger, so compare with similar sizes).
 - Doubt rules were set from looking at the measured outliers: double-wrap straps (strap ≈ case

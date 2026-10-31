@@ -7,14 +7,14 @@
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #77756f; --line: #e3e1db; --grid: #ebe9e3;
-    --a: #c2410c; --b: #1d4ed8; --warn: #b45309;
+    --a: #16a34a; --b: #1d4ed8; --warn: #b45309;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
-            --grid: #2a2926; --a: #fb923c; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
+            --grid: #2a2926; --a: #4ade80; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
   }
   :root[data-theme="dark"] { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
-            --grid: #2a2926; --a: #fb923c; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
+            --grid: #2a2926; --a: #4ade80; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
   :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
@@ -69,6 +69,8 @@
   .seg button { margin: 0; border: none; border-radius: 0; padding: 5px 12px; font-size: 12px; color: var(--muted); background: var(--panel); }
   .seg button + button { border-left: 1px solid var(--line); }
   .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  html.embed header, html.embed .filters, html.embed .pickers, html.embed footer { display: none; }
+  html.embed nav { padding-top: 4px; } html.embed .stage { padding-top: 10px; }
   @media (max-width: 860px) {
     main { grid-template-columns: 1fr; } aside { border-left: none; border-top: 1px solid var(--line); }
     .pickers { grid-template-columns: 1fr; } button { margin-top: 0; } .stage, header, .pickers, nav, .filters, footer { padding-left: 16px; padding-right: 16px; }
@@ -139,7 +141,11 @@ const VIEWS = [
   { id: "outline", name: "Outline",
     about: "One watch as the photo, the other as a traced outline over it: where its case, lugs and bracelet would end." },
 ];
-const H = 620, CLIP = H - 64;
+// Embedded in the gallery (/#...&compare=split shows /compare#...&embed=1): the gallery has the
+// header and pickers; this page draws, and follows the hash when the gallery swaps watches.
+const EMBED = /(^|&)embed=1(&|$)/.test(location.hash.slice(1));
+if (EMBED) document.documentElement.classList.add("embed");
+let H = 620, CLIP = H - 64;
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 let W = [], byV = {}, A, B, view = "split";
@@ -215,12 +221,16 @@ function applyFilters() {
 }
 
 // ---------------------------------------------------------------- data, state, URL
+function fromHash() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  view = VIEWS.some(v => v.id === q.get("v")) ? q.get("v") : view || "split";
+  A = byV[q.get("a")] || A || byV["124060-0001"] || W[0];
+  B = byV[q.get("b")] || B || byV["79000N-0001"] || W[1] || W[0];
+}
 fetch("/api/watches").then(r => r.json()).then(data => {
   W = data; W.forEach(w => byV[w.v] = w);
-  const q = new URLSearchParams(location.hash.slice(1));
-  view = VIEWS.some(v => v.id === q.get("v")) ? q.get("v") : "split";
-  A = byV[q.get("a")] || byV["124060-0001"] || W[0];
-  B = byV[q.get("b")] || byV["79000N-0001"] || W[1] || W[0];
+  fromHash();
+  addEventListener("hashchange", () => { fromHash(); render(); });
   for (const [id, key] of [["qa", "a"], ["qb", "b"]]) {
     const el = document.getElementById(id);
     el.addEventListener("change", () => {
@@ -246,7 +256,8 @@ function spec(w) {
 }
 
 function render() {
-  history.replaceState(null, "", `#v=${view}&a=${encodeURIComponent(A.v)}&b=${encodeURIComponent(B.v)}`);
+  history.replaceState(null, "", `#v=${view}&a=${encodeURIComponent(A.v)}&b=${encodeURIComponent(B.v)}${EMBED ? "&embed=1" : ""}`);
+  if (EMBED) parent.postMessage({ type: "view", view }, location.origin);       // the gallery keeps it in its URL
   document.getElementById("qa").value = label(A); document.getElementById("qb").value = label(B);
   document.getElementById("sa").innerHTML = spec(A); document.getElementById("sb").innerHTML = spec(B);
   if (prefs.brands) applyFilters();
@@ -333,6 +344,7 @@ function source(im) {        // photos with a backdrop: make it transparent, sof
 
 // ---------------------------------------------------------------- drawing
 function setup() {
+  if (EMBED) { H = Math.max(360, Math.floor(innerHeight - cv.getBoundingClientRect().top - 24)); CLIP = H - 64; }
   const dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
   cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + "px";
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, H);
@@ -478,6 +490,13 @@ document.addEventListener("keydown", e => {
     e.preventDefault(); nudge((e.key === "ArrowUp" ? -1 : 1) * (e.shiftKey ? 5 : 1));
   }
 });
+// the gallery and this page share their settings (theme, scale, nudges) in localStorage
+addEventListener("storage", e => {
+  if (e.key !== "watchsize-compare") return;
+  try { Object.assign(prefs, JSON.parse(e.newValue || "{}")); } catch (err) {}
+  applyTheme();
+});
+if (EMBED) addEventListener("keydown", e => { if (e.key === "Escape") parent.postMessage({ type: "close" }, location.origin); });
 applyTheme();
 </script>
 </body>

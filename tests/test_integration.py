@@ -449,13 +449,14 @@ def test_calibrate_and_compare_page(env, tmp_path):
     from functools import partial
     from http.server import ThreadingHTTPServer
 
+    from PIL import Image as PILImage
     from test_calibrate import watch
     from watchsize import calibrate, compare
     from watchsize.sources import Image
 
     cfg, conn = env
     run(cfg, conn)
-    cfg.images_dir = tmp_path / "images"
+    cfg.images_dir, cfg.thumbs_dir = tmp_path / "images", tmp_path / "thumbs"
     (cfg.images_dir / "rolex").mkdir(parents=True)
     watch(radius=82).save(cfg.images_dir / "rolex" / "126300-0001.png")          # 164 px case
     v = conn.execute("SELECT id, last_fetch_id FROM variant WHERE variant_ref = '126300-0001'").fetchone()
@@ -468,6 +469,9 @@ def test_calibrate_and_compare_page(env, tmp_path):
     assert counts == {"rolex": {"ok": 1}}
     f = conn.execute("SELECT * FROM variant_front_image WHERE variant_id = %s", (v["id"],)).fetchone()
     assert f["calibration"] == "ok" and abs(f["px_per_mm"] - 164 / 41) < 0.06
+    thumb = cfg.thumbs_dir / "rolex" / "126300-0001.webp"                              # calibrate made a thumbnail
+    with PILImage.open(thumb) as im:
+        assert im.format == "WEBP" and im.size == (400, 600)          # already under THUMB_WIDTH: never enlarged
     assert calibrate.calibrate(cfg, conn, ["rolex"], log=lambda m: None) == {}           # nothing new
     assert calibrate.calibrate(cfg, conn, ["rolex"], redo=True, log=lambda m: None) == {"rolex": {"ok": 1}}
 
@@ -479,9 +483,13 @@ def test_calibrate_and_compare_page(env, tmp_path):
         assert [w["v"] for w in data] == ["126300-0001"]
         w = data[0]
         assert w["d"] == 41 and w["ok"] and abs(w["ppm"] - 4.0) < 0.06 and w["img"] == "/images/rolex/126300-0001.png"
+        assert w["thumb"].startswith("/thumbs/rolex/126300-0001.webp?v=") and w["types"] == []
         assert urllib.request.urlopen(base + w["img"]).read()[:4] == b"\x89PNG"
-        assert b"Watch size compare" in urllib.request.urlopen(base + "/").read()
-        for bad in ("/images/../watchsize.toml", "/images/%2e%2e/%2e%2e/etc/passwd", "/nope"):
+        r = urllib.request.urlopen(base + w["thumb"])
+        assert r.headers["Content-Type"] == "image/webp" and r.read()[8:12] == b"WEBP"
+        assert b"<title>Watches</title>" in urllib.request.urlopen(base + "/").read()          # the gallery
+        assert b"Watch size compare" in urllib.request.urlopen(base + "/compare").read()
+        for bad in ("/images/../watchsize.toml", "/images/%2e%2e/%2e%2e/etc/passwd", "/thumbs/../watchsize.toml", "/nope"):
             with pytest.raises(urllib.error.HTTPError):
                 urllib.request.urlopen(base + bad)
     finally:

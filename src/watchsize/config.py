@@ -37,6 +37,7 @@ class Config:
     fetch: dict
     brands: list[BrandConfig]
     images_dir: Path = Path("data/images")
+    thumbs_dir: Path = Path("data/thumbs")          # small copies of the front shots, for the gallery
     images: dict = field(default_factory=dict)      # [images]: pacing and cap for `watchsize images`
 
     def brand(self, slug: str) -> BrandConfig:
@@ -81,5 +82,6 @@ def load_config(path: Path | None = None) -> Config:
         # [brand_defaults] applies to every [[brand]] block; a brand's own setting wins
         brands=[BrandConfig(**_brand_args({**raw.get("brand_defaults", {}), **b})) for b in raw.get("brand", [])],
         images_dir=root / paths.get("images_dir", "data/images"),
+        thumbs_dir=root / paths.get("thumbs_dir", "data/thumbs"),
         images=raw.get("images", {}),
     )

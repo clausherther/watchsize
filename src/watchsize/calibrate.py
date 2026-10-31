@@ -60,15 +60,38 @@ def _mask(im: Image.Image) -> tuple[np.ndarray, bool]:
     return out, False
 
 
-def _off_backdrop(a: np.ndarray) -> np.ndarray:
-    """Pixels that differ from the backdrop. Backdrops are often gradients, so the backdrop is
+def _backdrop_diff(a: np.ndarray) -> np.ndarray:
+    """How far each pixel is from the backdrop. Backdrops are often gradients, so the backdrop is
     modelled per row from the left edge's colour to the right edge's."""
     e = max(1, a.shape[1] // 180)
     left = a[:, :e, :3].mean(axis=1)[:, None, :]
     right = a[:, -e:, :3].mean(axis=1)[:, None, :]
     t = np.linspace(0, 1, a.shape[1])[None, :, None]
     bg = left + (right - left) * t
-    return np.abs(a[..., :3] - bg).max(axis=2) > 28
+    return np.abs(a[..., :3] - bg).max(axis=2)
+
+
+def _off_backdrop(a: np.ndarray) -> np.ndarray:
+    """Pixels that differ from the backdrop."""
+    return _backdrop_diff(a) > 28
+
+
+def cut_out(im: Image.Image) -> Image.Image:
+    """The photo with its backdrop made transparent (soft-edged), for photos that have one: opaque
+    JPEGs and studio photos inside a transparent frame. Cut-outs come back as they are."""
+    a = np.asarray(im.convert("RGBA")).astype(np.int16)
+    alpha, solid = a[..., 3], a[..., 3] >= 128
+    if (alpha < 255).mean() <= 0.05:
+        diff = _backdrop_diff(a)
+    elif solid.mean() >= 0.5:
+        rows, cols = np.where(solid.any(axis=1))[0], np.where(solid.any(axis=0))[0]
+        diff = np.zeros(alpha.shape)
+        diff[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1] = _backdrop_diff(a[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1])
+    else:
+        return im
+    out = a.copy()
+    out[..., 3] = np.minimum(alpha, np.clip((diff - 6) * 9, 0, 255))        # as the compare page does
+    return Image.fromarray(out.astype(np.uint8), "RGBA")
 
 
 def measure_case(mask: np.ndarray) -> dict | None:
@@ -236,7 +259,47 @@ def calibrate(cfg: Config, conn, brand_slugs: list[str], redo: bool = False, log
     conn.commit()
     for slug in brand_slugs:
         _check_brand_scale(conn, slug, log)
+    made = make_thumbs(cfg, conn, brand_slugs)
+    if made:
+        log(f"  {made} thumbnails made")
     return counts
+
+
+THUMB_WIDTH = 480          # px; the gallery draws a watch at most ~240 px wide (480 on a 2x screen)
+
+
+def thumb_path(cfg: Config, image_path: str) -> Path:
+    """data/images/rolex/124060-0001.png -> data/thumbs/rolex/124060-0001.webp"""
+    return cfg.thumbs_dir / Path(image_path).with_suffix(".webp")
+
+
+def make_thumbs(cfg: Config, conn, brand_slugs: list[str]) -> int:
+    """A small WebP of each calibrated front shot that has none yet (or an older one), same
+    proportions as the original, so the page can place it with the original's measurements.
+    Backdrops are cut out (cut_out), so every thumbnail is a transparent cut-out."""
+    rows = conn.execute(
+        """SELECT f.path FROM variant_front_image f JOIN variant v ON v.id = f.variant_id
+           JOIN brand b ON b.id = v.brand_id
+           WHERE f.path IS NOT NULL AND f.case_width_px IS NOT NULL AND b.slug = ANY(%s)""",
+        (brand_slugs,),
+    ).fetchall()
+    made = 0
+    for r in rows:
+        src, dst = cfg.images_dir / r["path"], thumb_path(cfg, r["path"])
+        if not src.exists() or (dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime):
+            continue
+        try:
+            with Image.open(src) as im:
+                im = cut_out(im)                         # backdrops go, so cards show the watch alone
+                im.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 4))
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dst.with_suffix(".part.webp")
+                im.save(tmp, "WEBP", quality=82, method=4)
+                tmp.replace(dst)
+                made += 1
+        except Exception:                                # unreadable file: the gallery falls back to the original
+            continue
+    return made
 
 
 def _check_brand_scale(conn, slug: str, log=print) -> None:

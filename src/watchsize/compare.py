@@ -1,10 +1,13 @@
-"""`watchsize compare`: a local page that draws two watches at true scale (split, side by side,
-outline overlay), from the calibrated front shots.
+"""`watchsize compare`: local pages for browsing watches and comparing two at true scale, from the
+calibrated front shots.
 
 Serves on 127.0.0.1 only: the images are the brands' copyrighted material, for personal use.
-  /                 the page (web/compare.html)
+  /                 the gallery: search and filter, pick two, compare them in place (web/home.html)
+  /compare          the comparison on its own: split, side by side, outline (web/compare.html);
+                    the gallery shows it embedded (#...&embed=1)
   /api/watches      every variant with a calibrated front shot, as JSON
   /images/<path>    files from images_dir
+  /thumbs/<path>    the gallery's small copies, from thumbs_dir
 """
 from __future__ import annotations
 
@@ -17,12 +20,14 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import db
+from .calibrate import thumb_path
 from .config import Config
 
-PAGE = Path(__file__).parent / "web" / "compare.html"
+WEB = Path(__file__).parent / "web"
+PAGES = {"/": "home.html", "/index.html": "home.html", "/compare": "compare.html"}
 
 
-def watches(conn) -> list[dict]:
+def watches(conn, cfg: Config | None = None) -> list[dict]:
     """One entry per variant with a measured front shot. ppm uses the case size as it is now, so a
     manual diameter (`watchsize set`) is taken into account without recalibrating."""
     rows = conn.execute(
@@ -44,7 +49,20 @@ def watches(conn) -> list[dict]:
         "ax": round(r["axis_x"], 1), "cy": round(r["center_y"], 1),
         "ppm": round(r["case_width_px"] / (r["d"] or r["w"]), 4),
         "ok": r["calibration"] == "ok", "note": r["calibration_note"],
+        "thumb": _thumb_url(cfg, r["path"]),
     } for r in rows]
+
+
+def _thumb_url(cfg: Config | None, image_path: str) -> str | None:
+    """The thumbnail's URL, with its modification time, so a remade thumbnail isn't served from the
+    browser's cache (images are cached for a day)."""
+    if cfg is None:
+        return None
+    f = thumb_path(cfg, image_path)
+    try:
+        return f"/thumbs/{Path(image_path).with_suffix('.webp')}?v={int(f.stat().st_mtime)}"
+    except FileNotFoundError:
+        return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -65,20 +83,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = unquote(urlsplit(self.path).path)
-        if path in ("/", "/index.html"):
-            return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        if path in PAGES:
+            return self._send(200, (WEB / PAGES[path]).read_bytes(), "text/html; charset=utf-8")
         if path == "/api/watches":
             conn = db.connect(self.cfg)
             try:
-                body = json.dumps(watches(conn), separators=(",", ":")).encode()
+                body = json.dumps(watches(conn, self.cfg), separators=(",", ":")).encode()
             finally:
                 conn.close()
             return self._send(200, body, "application/json")
-        if path.startswith("/images/"):
-            root = self.cfg.images_dir.resolve()
-            f = (root / path[len("/images/"):]).resolve()
-            if root in f.parents and f.is_file():
-                return self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream", cache=True)
+        for prefix, root in (("/images/", self.cfg.images_dir), ("/thumbs/", self.cfg.thumbs_dir)):
+            if path.startswith(prefix):
+                root = root.resolve()
+                f = (root / path[len(prefix):]).resolve()
+                if root in f.parents and f.is_file():
+                    ctype = mimetypes.guess_type(f.name)[0] or ("image/webp" if f.suffix == ".webp" else "application/octet-stream")
+                    return self._send(200, f.read_bytes(), ctype, cache=True)
         self._send(404, b"not found", "text/plain")
 
 

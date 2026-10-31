@@ -9,6 +9,7 @@ url = "postgresql://localhost:5432/projects"
 cache_dir = "data/raw"           # gzipped HTML of every page fetched
 log_dir = "logs"
 images_dir = "data/images"       # front shots downloaded by `watchsize images`, one folder per brand
+thumbs_dir = "data/thumbs"       # 480 px copies for the gallery, made by `watchsize calibrate`
 
 [fetch]
 parallel_brands = true           # one worker per brand site; each site still gets one request at a time

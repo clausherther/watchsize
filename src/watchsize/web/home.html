@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watches</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --well: #ffffff; --ink: #1d1d1b; --muted: #77756f; --line: #e3e1db; --warn: #b45309;
+    --a: #16a34a; --b: #1d4ed8; --on-a: #ffffff; --on-b: #ffffff;          /* A / B, and text on their fills */
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #161615; --panel: #1f1f1d; --well: #f4f3ef; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
+            --warn: #f59e0b; --a: #4ade80; --b: #60a5fa; --on-a: #052e16; --on-b: #0b1f3a; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg: #161615; --panel: #1f1f1d; --well: #f4f3ef; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
+            --warn: #f59e0b; --a: #4ade80; --b: #60a5fa; --on-a: #052e16; --on-b: #0b1f3a; color-scheme: dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+  header { padding: 18px 24px 4px; display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; }
+
+  /* filters */
+  .filters { margin: 12px 24px 4px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+             display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px 12px; align-items: center; }
+  .filters .rowlbl { font-size: 12px; color: var(--muted); }
+  .filters .top { grid-column: 1 / -1; }
+  .filters .line { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; min-width: 0; }
+  .filters .end { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .search { position: relative; }
+  .search input { width: 100%; font: inherit; font-size: 15px; padding: 10px 12px 10px 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); }
+  .search::before { content: "⌕"; position: absolute; left: 12px; top: 8px; font-size: 18px; color: var(--muted); }
+  .lbl { font-size: 12px; color: var(--muted); white-space: nowrap; } .lbl b { color: var(--ink); }
+  .range { position: relative; width: 240px; height: 22px; }
+  .range .track, .range .fill { position: absolute; top: 9px; height: 4px; border-radius: 2px; }
+  .range .track { left: 0; right: 0; background: var(--line); } .range .fill { background: var(--ink); }
+  .range input { position: absolute; inset: 0; width: 100%; margin: 0; background: none; pointer-events: none; -webkit-appearance: none; appearance: none; }
+  .range input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); border: 2px solid var(--ink); cursor: pointer; }
+  .range input::-moz-range-thumb { pointer-events: auto; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); border: 2px solid var(--ink); }
+  .range input::-webkit-slider-runnable-track { background: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip2 { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+  .chip2 small { opacity: .7; margin-left: 3px; }
+  .chip2.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+
+  /* the next step, with count / sort / scale beside it */
+  .below { margin: 10px 24px 6px; display: flex; gap: 12px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  @media (min-width: 861px) { .below { flex-wrap: nowrap; } }
+  .guide { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; min-width: 0; flex: 1 1 auto; }
+  .guide .step { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); } .guide .step b { color: var(--ink); }
+  .guide .n { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; }
+  .guide .n.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .guide .sep { color: var(--line); }
+  .guide .now { padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .guide .now .go { padding: 7px 14px; }
+  .tools { display: flex; gap: 12px; align-items: center; margin-left: auto; flex: none; }
+  .count { font-size: 12px; color: var(--muted); }
+  select.sort { font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 12px; border: none; padding: 5px 10px; background: var(--panel); color: var(--muted); cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on, .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  .similar { font: inherit; font-size: 12px; border: none; background: none; color: var(--ink); text-decoration: underline; cursor: pointer; padding: 0; }
+
+  /* a watch drawn in a "well" around its case centre */
+  .well { position: relative; overflow: hidden; background: var(--well); border-radius: 8px; }
+  .well img { position: absolute; max-width: none; mix-blend-mode: multiply; pointer-events: none; }
+  .pick { position: absolute; top: 6px; left: 6px; z-index: 2; width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+
+  /* gallery */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; padding: 8px 24px 150px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; cursor: pointer; position: relative; transition: border-color .1s; }
+  .card:hover { border-color: var(--muted); }
+  .card.sa { border: 2px solid var(--a); padding: 7px; } .card.sb { border: 2px solid var(--b); padding: 7px; }
+  .card .well { height: 200px; width: 100% !important; }
+  .card .t { font-size: 13px; font-weight: 600; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .m { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .warn { color: var(--warn); }
+  .addbtn { position: absolute; right: 8px; bottom: 8px; z-index: 2; font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px;
+            border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .card:hover .addbtn { border-color: var(--ink); }
+  .addbtn.pa { background: var(--a); border-color: var(--a); color: var(--on-a); } .addbtn.pb { background: var(--b); border-color: var(--b); color: var(--on-b); }
+  .more { display: block; margin: -130px auto 150px; font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .empty { padding: 40px 24px 160px; text-align: center; color: var(--muted); }
+
+  /* the pair, at the bottom */
+  .tray { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(760px, calc(100% - 32px)); z-index: 10;
+          background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.15);
+          display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; padding: 10px; align-items: center; }
+  .slot { display: flex; gap: 10px; align-items: center; min-width: 0; padding: 6px; border-radius: 10px; border: 1px dashed var(--line); min-height: 64px; }
+  .slot.empty { cursor: pointer; } .slot.empty:hover { border-color: var(--muted); }
+  .slot .well { width: 52px; height: 52px; flex: none; }
+  .slot .txt { min-width: 0; font-size: 12px; } .slot .txt b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .slot .x { margin-left: auto; border: none; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .go { font: inherit; font-weight: 600; padding: 12px 18px; border-radius: 10px; border: none; background: var(--ink); color: var(--bg); cursor: pointer; white-space: nowrap; }
+  .go:disabled { opacity: .35; cursor: default; }
+  .diff { grid-column: 1 / -1; font-size: 12px; color: var(--muted); text-align: center; margin-top: -2px; }
+  .replacing { position: sticky; top: 0; z-index: 5; margin: 0 24px 8px; padding: 10px 14px; border-radius: 10px;
+               display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; }
+  .replacing button { font: inherit; font-size: 12px; border: 1px solid currentColor; background: none; color: inherit; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+
+  /* the comparison: opens over the gallery, which stays as it was underneath */
+  body.comparing { overflow: hidden; }
+  .cmp { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: none; flex-direction: column; }
+  .cmp.open { display: flex; animation: up .18s ease-out; }
+  @keyframes up { from { transform: translateY(16px); } to { transform: none; } }   /* no fade: the gallery never shows through */
+  .cmpbar { display: flex; align-items: center; gap: 14px; padding: 10px 24px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .back { font: inherit; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 10px; border: 1px solid var(--line);
+          background: var(--panel); color: var(--ink); cursor: pointer; text-align: left; }
+  .back:hover { border-color: var(--muted); }
+  .back .arr { font-size: 18px; line-height: 1; } .back b { display: block; font-size: 13px; } .back span { font-size: 11px; color: var(--muted); }
+  .pair { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; justify-content: center; }
+  .chip { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: 10px; border: 2px solid; min-width: 0; max-width: 340px; background: var(--panel); }
+  .chip .well { width: 40px; height: 40px; flex: none; }
+  .chip .nm { min-width: 0; font-size: 12px; } .chip .nm b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip .chg { font: inherit; font-size: 12px; border: none; background: none; color: var(--muted); cursor: pointer; text-decoration: underline; white-space: nowrap; }
+  .swapbtn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 50%; width: 32px; height: 32px; cursor: pointer; flex: none; }
+  .hintr { font-size: 12px; color: var(--muted); } .kbd { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .cmp iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
+
+  footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 0 24px 110px; font-size: 12px; color: var(--muted); }
+  @media (max-width: 860px) {
+    header, .grid { padding-left: 16px; padding-right: 16px; } footer { padding-left: 16px; padding-right: 16px; }
+    .filters { grid-template-columns: 1fr; margin: 10px 16px; } .filters .rowlbl { margin-bottom: -6px; } .below { margin: 10px 16px; }
+    .filters .end { margin-left: 0; width: 100%; } .filters .end .range { flex: 1; width: auto; }
+    .tools { flex-wrap: wrap; margin-left: 0; }
+    .cmpbar { padding: 8px 12px; } .pair { order: 3; flex-basis: 100%; } .chip { max-width: none; flex: 1; } .hintr { display: none; }
+    .tray { grid-template-columns: 1fr 1fr; } .go { grid-column: 1 / -1; } .replacing { margin: 0 16px 8px; }
+  }
+</style>
+</head>
+<body>
+<header><h1>Watches</h1><span class="sub">Every watch at its true size. Pick two to compare.</span></header>
+<section class="filters">
+  <div class="top"><div class="search"><input id="q" autocomplete="off" aria-label="Search"></div></div>
+  <div class="rowlbl">Brands</div><div class="line"><div class="chips" id="brands"></div></div>
+  <div class="rowlbl">Type</div>
+  <div class="line"><div class="chips" id="types"></div>
+    <div class="end">
+      <div class="lbl">Case size <b id="szv"></b></div>
+      <div class="range"><div class="track"></div><div class="fill" id="szfill"></div>
+        <input type="range" id="szlo" step="0.5" aria-label="Smallest case size"><input type="range" id="szhi" step="0.5" aria-label="Largest case size"></div>
+    </div>
+  </div>
+</section>
+<div class="below">
+  <div class="guide" id="guide"></div>
+  <div class="tools"><span class="count" id="count"></span>
+    <select class="sort" id="sort" aria-label="Sort"></select>
+    <div class="seg" id="scale" title="Draw every watch to one scale, or fill each card"><button data-s="true">to scale</button><button data-s="fit">same size</button></div>
+  </div>
+</div>
+<main id="main"></main>
+<footer>
+  <span>Case size is the diameter, or the width of rectangular cases. Brand images: personal use only.</span>
+  <span class="seg" role="group" aria-label="Theme" id="theme"><button data-t="light">Light</button><button data-t="dark">Dark</button><button data-t="system">System</button></span>
+</footer>
+<section class="cmp" id="cmp" aria-label="Comparison">
+  <div class="cmpbar">
+    <button class="back" id="back" title="Back to the gallery (Esc)"><span class="arr">←</span><span><b>Back to results</b><span id="backsub"></span></span></button>
+    <div class="pair" id="pair"></div>
+    <span class="hintr"><span class="kbd">Esc</span> or browser Back returns to the gallery</span>
+  </div>
+  <iframe id="cframe" title="Comparison at true size"></iframe>
+</section>
+
+<script>
+// The gallery: search and filter every calibrated watch, pick two, compare them in place. The
+// comparison is /compare embedded (its split / side-by-side / outline views and nudge).
+// Everything on screen is in the URL, so a reload or bookmark comes back to it, and opening a
+// comparison adds a history entry, so the browser's Back button closes it again.
+const TYPES = [["dive", "Dive"], ["chronograph", "Chronograph"], ["gmt", "GMT / world time"], ["pilot", "Pilot"], ["dress", "Dress"]];
+const VIEWS = ["split", "side", "outline"];
+let W = [], BRANDS = [], SMIN = 0, SMAX = 60;
+const st = { q: "", lo: 36, hi: 44, scale: "true", picks: [], shown: 120,
+             brands: null,       // null = every brand; else the chosen ones
+             types: [],          // empty = any type; else any of these
+             sort: "size",       // "size" | "near" (closest to A) | "brand"
+             cmp: null,          // null, or the comparison's view
+             replacing: null };  // 0 / 1 while choosing a new A / B from the comparison
+const size = w => w.d || w.w, sizeOf = w => w.d ? `Ø ${w.d} mm` : `${w.w} × ${w.l} mm`;
+const name = w => w.title.replace(new RegExp("^" + w.brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), "").split(/ watch| - |:/)[0];
+const short = w => { const n = `${w.brand} ${name(w)}`; return n.length > 34 ? n.slice(0, 32) + "…" : n; };
+const money = p => p ? "$" + Math.round(p).toLocaleString() : "";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const $ = id => document.getElementById(id);
+
+// ---------------------------------------------------------------- theme (shared with /compare)
+const PREFS = "watchsize-compare";
+const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS) || "{}"); } catch (e) { return {}; } };
+function applyTheme() {
+  const t = loadPrefs().theme || "system";
+  if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
+  document.querySelectorAll("#theme button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+}
+document.querySelectorAll("#theme button").forEach(b => b.onclick = () => {
+  const p = loadPrefs(); p.theme = b.dataset.t;
+  try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch (e) {}
+  applyTheme();
+  try { $("cframe").contentWindow.dispatchEvent(new StorageEvent("storage", { key: PREFS, newValue: JSON.stringify(p) })); } catch (e) {}
+});
+applyTheme();
+
+// ---------------------------------------------------------------- data
+fetch("/api/watches").then(r => r.json()).then(d => {
+  W = d;
+  W.forEach(w => {
+    w.title = w.title || w.ref;
+    w.hay = [w.brand, w.title, w.ref, w.v, w.family, w.dial, w.strap, w.d && w.d + "mm", ...(w.types || [])].join(" ").toLowerCase();
+    w.types = w.types || [];
+  });
+  BRANDS = [...new Set(W.map(w => w.brand))].sort();
+  W.sort((a, b) => a.brand.localeCompare(b.brand) || size(a) - size(b));
+  SMIN = Math.floor(Math.min(...W.map(size))); SMAX = Math.ceil(Math.max(...W.map(size)));
+  fromURL();
+  for (const [id, v] of [["szlo", st.lo], ["szhi", st.hi]]) { const el = $(id); el.min = SMIN; el.max = SMAX; el.value = v; }
+  $("q").value = st.q;
+  $("q").oninput = e => { st.q = e.target.value; st.shown = 120; render(); };
+  const sz = which => () => {
+    let a = +$("szlo").value, b = +$("szhi").value;
+    if (a > b) { if (which === "lo") b = a; else a = b; $("szlo").value = a; $("szhi").value = b; }
+    st.lo = a; st.hi = b; st.shown = 120; render();
+  };
+  $("szlo").oninput = sz("lo"); $("szhi").oninput = sz("hi");
+  document.querySelectorAll("#scale button").forEach(b => b.onclick = () => { st.scale = b.dataset.s; render(false); });
+  $("back").onclick = () => closeCompare();
+  addEventListener("keydown", e => { if (e.key === "Escape") { if (st.cmp) closeCompare(); else if (st.replacing !== null) cancelReplace(); } });
+  addEventListener("popstate", () => {                     // browser Back / Forward
+    pushed = false; fromURL();
+    if (afterBack) { afterBack(); afterBack = null; }
+    render(false); showCompare();
+  });
+  addEventListener("message", e => {                       // from the embedded comparison
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.type === "close" && st.cmp) closeCompare();
+    if (e.data.type === "view" && st.cmp && VIEWS.includes(e.data.view) && e.data.view !== st.cmp) { st.cmp = e.data.view; toURL(); }
+  });
+  render();
+  showCompare();
+});
+
+// ---------------------------------------------------------------- URL and history
+function toURL(push = false) {
+  const p = new URLSearchParams();
+  if (st.q) p.set("q", st.q);
+  p.set("size", `${st.lo}-${st.hi}`);
+  if (st.types.length) p.set("type", st.types.join(","));
+  if (st.brands) p.set("brands", st.brands.join(","));
+  if (st.sort !== "size") p.set("sort", st.sort);
+  st.picks.forEach((w, i) => p.set(i ? "b" : "a", w.v));
+  if (st.cmp) p.set("compare", st.cmp);
+  const url = "#" + p.toString();
+  if (url !== location.hash) (push ? history.pushState : history.replaceState).call(history, { cmp: !!st.cmp }, "", url);
+}
+function fromURL() {
+  const p = new URLSearchParams(location.hash.slice(1)), byV = v => W.find(w => w.v === v);
+  st.q = p.get("q") || "";
+  const m = (p.get("size") || "").match(/^([\d.]+)-([\d.]+)$/);
+  if (m) { st.lo = +m[1]; st.hi = +m[2]; }
+  st.types = (p.get("type") || "").split(",").filter(t => TYPES.some(([k]) => k === t));
+  st.sort = ["near", "brand"].includes(p.get("sort")) ? p.get("sort") : "size";
+  const bs = (p.get("brands") || "").split(",").filter(b => BRANDS.includes(b));
+  st.brands = bs.length ? bs : null;
+  st.picks = ["a", "b"].map(k => byV(p.get(k))).filter(Boolean);
+  const view = p.get("compare") || p.get("v");                 // also the old compare page's #v=split&a=..&b=..
+  st.cmp = st.picks.length === 2 && VIEWS.includes(view) ? view : null;
+  st.replacing = null;
+  $("q").value = st.q; $("szlo").value = st.lo; $("szhi").value = st.hi;
+}
+let pushed = false, afterBack = null;     // did we add the comparison's history entry? what to do once back
+function openCompare() {
+  if (st.picks.length < 2) return;
+  st.cmp = st.cmp || "split"; st.replacing = null;
+  toURL(true); pushed = true;
+  showCompare();
+}
+function closeCompare(then = null) {
+  if (pushed) { afterBack = then; history.back(); }      // restores the gallery URL; popstate does the rest
+  else { st.cmp = null; toURL(); if (then) then(); showCompare(); render(false); }
+}
+function changePick(i) { closeCompare(() => { st.replacing = i; }); }
+function cancelReplace() { st.replacing = null; render(false); }
+
+// ---------------------------------------------------------------- filtering and sorting
+// The search: alternatives separated by commas (or " or "); within one, every word must match.
+const searchGroups = () => st.q.toLowerCase().split(/,|\bor\b/).map(g => g.split(/\s+/).filter(Boolean)).filter(g => g.length);
+const inBrand = w => !st.brands || st.brands.includes(w.brand);
+const inType = w => !st.types.length || st.types.some(t => w.types.includes(t));
+const inText = (w, groups) => !groups.length || groups.some(g => g.every(x => w.hay.includes(x)));
+const inSize = w => size(w) >= st.lo && size(w) <= st.hi;
+function matches() {
+  const groups = searchGroups();
+  return sorted(W.filter(w => inSize(w) && inBrand(w) && inType(w) && inText(w, groups)));
+}
+// Brands alternate among equally good matches, so the first rows show the spread across brands.
+function sorted(list) {
+  const a = st.picks[0], sort = st.sort === "near" && !a ? "size" : st.sort;
+  if (sort === "brand") return list;                                     // W is already brand, size
+  const key = w => sort === "near" ? Math.round(Math.abs(size(w) - size(a)) * 2) / 2 : size(w);
+  const seen = {};
+  const ranked = [...list].sort((x, y) => key(x) - key(y) || x.brand.localeCompare(y.brand) || size(x) - size(y))
+    .map(w => { const k = key(w) + "|" + w.brand; seen[k] = (seen[k] || 0) + 1; return [w, seen[k]]; });
+  return ranked.sort((p, q) => key(p[0]) - key(q[0]) || p[1] - q[1] || p[0].brand.localeCompare(q[0].brand)).map(p => p[0]);
+}
+
+// a watch's photo placed so its case centre sits in the middle of a bw × bh box, at 3.4 px/mm
+// (or filling the box): the thumbnail has the original's proportions, so the original's measurements place it
+function well(w, bw, bh, extra = "") {
+  const k = st.scale === "true" ? 3.4 / w.ppm : 0.62 * Math.min(bw, bh) / (size(w) * w.ppm);
+  return `<div class="well" style="width:${bw}px;height:${bh}px">${extra}<img loading="lazy" decoding="async" src="${esc(w.thumb || w.img)}" alt=""
+    style="width:${w.iw * k}px;left:calc(50% - ${w.ax * k}px);top:${bh / 2 - w.cy * k}px"></div>`;
+}
+const pickIndex = w => st.picks.findIndex(p => p.v === w.v);
+function toggle(v) {
+  const w = W.find(x => x.v === v), i = pickIndex(w);
+  if (st.replacing !== null) {                             // chosen as the new A / B: straight back to the comparison
+    const other = st.picks[1 - st.replacing];
+    if (other && other.v === w.v) return;
+    st.picks[st.replacing] = w; st.replacing = null;
+    render(false); openCompare();
+    return;
+  }
+  if (i >= 0) st.picks.splice(i, 1);
+  else { if (st.picks.length === 2) st.picks.shift(); st.picks.push(w); }
+  render(false);
+}
+const badge = w => { const i = pickIndex(w), k = i ? "b" : "a";
+  return i < 0 ? "" : `<div class="pick" style="background:var(--${k});color:var(--on-${k})">${i ? "B" : "A"}</div>`; };
+const selCls = w => { const i = pickIndex(w); return i < 0 ? "" : (i ? " sb" : " sa"); };
+
+function facets() {
+  const groups = searchGroups();
+  const tCount = k => W.filter(w => inSize(w) && inBrand(w) && inText(w, groups) && w.types.includes(k)).length;
+  const bCount = b => W.filter(w => w.brand === b && inSize(w) && inType(w) && inText(w, groups)).length;
+  $("types").innerHTML = `<button class="chip2${st.types.length ? "" : " on"}" data-t="">Any</button>` +
+    TYPES.map(([k, label]) => `<button class="chip2${st.types.includes(k) ? " on" : ""}" data-t="${k}">${label}<small>${tCount(k)}</small></button>`).join("");
+  const all = !st.brands;
+  $("brands").innerHTML = `<button class="chip2${all ? " on" : ""}" data-b="">All</button>` +
+    BRANDS.map(b => `<button class="chip2${!all && st.brands.includes(b) ? " on" : ""}" data-b="${esc(b)}">${esc(b.replace("Jaeger-LeCoultre", "JLC"))}<small>${bCount(b)}</small></button>`).join("");
+  const a = st.picks[0], cur = st.sort === "near" && !a ? "size" : st.sort, sel = $("sort");
+  sel.innerHTML = [["size", "Sort: size"], ...(a ? [["near", "Sort: closest to A"]] : []), ["brand", "Sort: brand"]]
+    .map(([k, l]) => `<option value="${k}"${cur === k ? " selected" : ""}>${l}</option>`).join("");
+  sel.onchange = () => { st.sort = sel.value; st.shown = 120; render(); };
+  document.querySelectorAll("#types [data-t]").forEach(x => x.onclick = () => {
+    const k = x.dataset.t;
+    st.types = !k ? [] : st.types.includes(k) ? st.types.filter(t => t !== k) : [...st.types, k];
+    st.shown = 120; render();
+  });
+  document.querySelectorAll("#brands [data-b]").forEach(x => x.onclick = () => {
+    const b = x.dataset.b;
+    if (!b) st.brands = null;
+    else {
+      const cur = st.brands || [], next = cur.includes(b) ? cur.filter(y => y !== b) : [...cur, b];
+      st.brands = next.length && next.length < BRANDS.length ? next : null;
+    }
+    st.shown = 120; render();
+  });
+}
+// "Similar to A": the same type, within a millimetre of A's size, from every brand
+function similarTo(w) {
+  const sz = size(w);
+  st.lo = Math.floor((sz - 1) * 2) / 2; st.hi = Math.ceil((sz + 1) * 2) / 2;
+  st.types = w.types.slice(0, 1); st.brands = null; st.q = ""; st.sort = "near";
+  $("q").value = ""; $("szlo").value = st.lo; $("szhi").value = st.hi;
+  st.shown = 120; render();
+  scrollTo({ top: 0, behavior: "smooth" });
+}
+const typeLabel = w => w.types[0] ? TYPES.find(([k]) => k === w.types[0])[1].toLowerCase() + " watches" : "watches";
+
+function guide() {
+  const [a, b] = st.picks, el = $("guide"), q = $("q");
+  const step = (n, text, on) => `<span class="step"><span class="n${on ? " on" : ""}">${n}</span>${text}</span>`;
+  if (!a) {
+    q.placeholder = "Search: brand, model, reference, dial… e.g. “rolex submariner”, “blue dial”, “seamaster, pelagos”";
+    el.innerHTML = step(1, "Find a watch and click <b>+ Compare</b>", true) + `<span class="sep">→</span>` +
+      step(2, "Find a second one: search again, your first pick stays", false) + `<span class="sep">→</span>` + step(3, "Compare them at true size", false);
+  } else if (!b) {
+    q.placeholder = `Find a watch to compare with ${short(a)}…`;
+    el.innerHTML = `<div class="now"><span class="n on" style="background:var(--a);border-color:var(--a);color:var(--on-a)">A</span>
+      <span><b>${esc(short(a))}</b> picked. Now find a watch to compare it with: search or filter, then click <b>+ Compare</b>.</span>
+      <button class="similar" data-similar>or show ${typeLabel(a)} within 1 mm from every brand</button></div>`;
+  } else {
+    q.placeholder = "Search to swap in a different watch…";
+    el.innerHTML = `<div class="now"><span><b style="color:var(--a)">${esc(short(a))}</b> vs <b style="color:var(--b)">${esc(short(b))}</b></span>
+      <button class="go" data-open>Compare →</button>
+      <span style="color:var(--muted);font-size:12px">Clicking another watch replaces the older pick.</span></div>`;
+  }
+  const sim = el.querySelector("[data-similar]"); if (sim) sim.onclick = () => similarTo(st.picks[0]);
+  const open = el.querySelector("[data-open]"); if (open) open.onclick = openCompare;
+}
+
+function render(resetShown = true) {
+  facets();
+  guide();
+  document.querySelectorAll("#scale button").forEach(b => b.classList.toggle("on", b.dataset.s === st.scale));
+  $("szv").textContent = `${st.lo}–${st.hi} mm`;
+  const span = SMAX - SMIN || 1, fill = $("szfill");
+  fill.style.left = `${(st.lo - SMIN) / span * 100}%`; fill.style.right = `${(SMAX - st.hi) / span * 100}%`;
+  const list = matches();
+  $("count").textContent = `${list.length.toLocaleString()} watch${list.length === 1 ? "" : "es"}`;
+  const banner = st.replacing === null ? "" : `<div class="replacing" style="background:var(--${st.replacing ? "b" : "a"});color:var(--on-${st.replacing ? "b" : "a"})">
+      <span>Choose a new <b>${st.replacing ? "B" : "A"}</b> to compare with ${esc(short(st.picks[1 - st.replacing]))}: click any watch.</span>
+      <button data-keep>Keep ${esc(short(st.picks[st.replacing]))}</button></div>`;
+  toURL();
+  const main = $("main");
+  main.innerHTML = banner + (list.length ? grid(list) : `<div class="empty">No watches match. Try fewer words, more brands or types, or a wider size range.</div>`) + tray();
+  main.querySelectorAll("[data-v]").forEach(el => el.onclick = () => toggle(el.dataset.v));
+  main.querySelectorAll("[data-x]").forEach(el => el.onclick = e => { e.stopPropagation(); st.picks.splice(+el.dataset.x, 1); render(false); });
+  const more = main.querySelector(".more"); if (more) more.onclick = () => { st.shown += 240; render(false); };
+  const swap = main.querySelector("[data-swap]"); if (swap) swap.onclick = e => { e.preventDefault(); st.picks.reverse(); render(false); };
+  const keep = main.querySelector("[data-keep]"); if (keep) keep.onclick = cancelReplace;
+  const go = main.querySelector(".tray .go"); if (go) go.onclick = openCompare;
+  main.querySelectorAll("[data-find]").forEach(x => x.onclick = () => { scrollTo({ top: 0, behavior: "smooth" }); $("q").focus(); $("q").select(); });
+}
+
+function grid(list) {
+  const cards = list.slice(0, st.shown).map(w => { const i = pickIndex(w); return `<div class="card${selCls(w)}" data-v="${esc(w.v)}">
+    ${well(w, 180, 200, badge(w) + `<button class="addbtn${i < 0 ? "" : i ? " pb" : " pa"}">${i < 0 ? "+ Compare" : (i ? "B" : "A") + " ✓"}</button>`)}
+    <div class="t" title="${esc(w.brand)} ${esc(w.title)} · ${esc(w.v)}">${esc(w.brand)} ${esc(name(w))}</div>
+    <div class="m">${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}${w.price ? " · " + money(w.price) : ""}${w.ok ? "" :
+      ` · <span class="warn" title="${esc(w.note || "")}">scale ≈</span>`}</div></div>`; }).join("");
+  return `<div class="grid">${cards}</div>` + (list.length > st.shown ? `<button class="more">Show more (${(list.length - st.shown).toLocaleString()} left)</button>` : "");
+}
+
+function tray() {
+  const [a, b] = st.picks;
+  const slot = (w, i) => w
+    ? `<div class="slot" style="border-style:solid;border-color:var(--${i ? "b" : "a"})">${well(w, 52, 52)}
+         <div class="txt"><b>${esc(w.brand)} ${esc(name(w))}</b>${sizeOf(w)}${w.ltl ? " · L2L " + w.ltl : ""}${w.t ? " · " + w.t + " thick" : ""}</div>
+         <button class="x" data-x="${i}" title="Remove">×</button></div>`
+    : `<div class="slot empty" data-find><div class="txt" style="color:var(--muted)"><b style="color:var(--ink)">${i ? "B" : "A"}: ${i && a ? "find a watch to compare" : "find a watch"} ↑</b>search above, then click + Compare</div></div>`;
+  const d = a && b ? size(b) - size(a) : null;
+  return `<div class="tray">${slot(a, 0)}${slot(b, 1)}
+    <button class="go" ${a && b ? "" : "disabled"}>Compare →</button>
+    ${d !== null ? `<div class="diff">B is ${d >= 0 ? "+" : ""}${d.toFixed(1)} mm (${(d / size(a) * 100).toFixed(0)}%) · <a href="#" data-swap style="color:inherit">swap</a></div>` : ""}</div>`;
+}
+
+// ---------------------------------------------------------------- the comparison
+function showCompare() {
+  const el = $("cmp"), open = !!st.cmp && st.picks.length === 2;
+  el.classList.toggle("open", open);
+  document.body.classList.toggle("comparing", open);
+  if (!open) return;
+  const n = matches().length, [a, b] = st.picks;
+  $("backsub").textContent = `${n.toLocaleString()} watches${st.q ? ` · “${st.q}”` : ""} · ${st.lo}–${st.hi} mm`;
+  const chip = (w, i) => `<div class="chip" style="border-color:var(--${i ? "b" : "a"})">${well(w, 40, 40)}
+      <div class="nm"><b>${esc(w.brand)} ${esc(name(w))}</b>${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}</div>
+      <button class="chg" data-chg="${i}" title="Pick a different watch from the gallery">Change</button></div>`;
+  $("pair").innerHTML = chip(a, 0) + `<button class="swapbtn" id="cswap" title="Swap A and B">⇄</button>` + chip(b, 1);
+  document.querySelectorAll("#pair [data-chg]").forEach(x => x.onclick = () => changePick(+x.dataset.chg));
+  $("cswap").onclick = () => { st.picks.reverse(); toURL(); showCompare(); render(false); };
+  // only the hash changes between comparisons, so the embedded page updates without reloading
+  const src = `/compare#v=${st.cmp}&a=${encodeURIComponent(a.v)}&b=${encodeURIComponent(b.v)}&embed=1`;
+  const f = $("cframe");
+  if (f.getAttribute("src") !== src) f.setAttribute("src", src);
+}
+</script>
+</body>
+</html>

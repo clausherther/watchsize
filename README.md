@@ -265,8 +265,26 @@ Seiko's 200 m divers (their pages say just "20 bar"); tag them by hand.
 
 ## Comparing sizes
 
-`watchsize compare` opens a local page (http://127.0.0.1:8765, this machine only) that draws two
-watches at true scale from their front shots:
+`watchsize compare` opens local pages (http://127.0.0.1:8765, this machine only).
+
+**The gallery** (`/`) shows every calibrated watch, each drawn to one shared scale (or "same size"):
+
+* **Search** in brand, model, reference, dial, strap and type; every word must match, and commas
+  separate alternatives ("submariner, seamaster, pelagos").
+* **Brands** (several at once), **types** (dive, chronograph, GMT, pilot, dress; see *Watch types*)
+  and a **case-size** range; each button shows how many watches it would give.
+* **Picking two**: "+ Compare" on a card picks A, then B; the line above the results says what to do
+  next, and your first pick stays while you search for the second. Once A is picked, "show … within
+  1 mm from every brand" lists the same type at A's size from all brands, closest first. The tray
+  at the bottom holds the pair.
+* **Compare** opens the comparison over the gallery. "← Back to results", Esc or the browser's Back
+  button return to the gallery as you left it; "Change" on A or B picks a replacement from the
+  gallery and goes straight back to the comparison.
+* Everything is in the URL (search, filters, pair, open comparison), so any view can be bookmarked.
+
+The gallery uses 480 px thumbnails (`data/thumbs/`) that `watchsize calibrate` makes from the front
+shots. **The comparison** (`/compare`, shown in the gallery or on its own) draws the two watches at
+true scale:
 
 * **Split**: the left half of A joined to the right half of B along the symmetry axis. Where a
   photo's centre is slightly off, ▲ / ▼ on the right edge (or the ↑ ↓ keys; Shift for 0.5 mm) nudge
@@ -274,8 +292,8 @@ watches at true scale from their front shots:
 * **Side by side**: case centres on one line, over a 5 mm grid, with the diameters marked.
 * **Outline**: one watch as the photo, the other as a traced outline over it.
 
-The choice is kept in the URL (`#v=split&a=124060-0001&b=79000N-0001`), so a comparison can be
-bookmarked. At the top, a case-size range and brand buttons narrow the watches the pickers offer;
+On its own, `/compare` keeps the pair in the URL (`/compare#v=split&a=124060-0001&b=79000N-0001`).
+At the top, a case-size range and brand buttons narrow the watches the pickers offer;
 a screen-scale slider with a 50 mm bar sets the drawing to life size (hold a ruler to it); Light /
 Dark / System at the bottom. Those settings are remembered in the browser.
 
@@ -311,7 +329,7 @@ a diameter, `watchsize calibrate --redo`.
 | `watchsize images` | download each variant's main front shot to `data/images/<brand>/` (`--mens`, `--limit N`) |
 | `watchsize calibrate` | measure each new front shot's scale (`--redo` for all of them) |
 | `watchsize type 126610LN [dive] [no-dress]` | show a reference's types and why, or decide them by hand |
-| `watchsize compare` | local page comparing two watches at true scale |
+| `watchsize compare` | local gallery to search, filter and pick watches, compared at true scale |
 
 ## Being a polite visitor
 

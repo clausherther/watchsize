@@ -78,3 +78,16 @@ def test_photo_with_backdrop_in_a_transparent_frame():
     m = measure_case(watch_mask(im))
     assert m["case_width_px"] == pytest.approx(180, abs=3)
     assert m["axis_x"] == pytest.approx(219.5, abs=1.5) and m["strap_ratio"] < STRAP_RATIO_DOUBTFUL
+
+
+def test_cut_out_removes_backdrops():
+    from watchsize.calibrate import cut_out
+    import numpy as np
+    opaque = watch(radius=80, opaque=True)                          # JPEG-like, light backdrop
+    a = np.asarray(cut_out(opaque))
+    assert a[5, 5, 3] == 0 and a[300, 200, 3] == 255                 # backdrop transparent, case kept
+    framed = Image.new("RGBA", (440, 640)); framed.paste(opaque.convert("RGBA"), (20, 20))
+    a = np.asarray(cut_out(framed))
+    assert a[30, 30, 3] == 0 and a[320, 220, 3] == 255               # the frame's backdrop goes too
+    cutout = watch(radius=80)
+    assert cut_out(cutout) is cutout                                 # already a cut-out: unchanged
