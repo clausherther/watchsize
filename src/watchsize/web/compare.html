@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch size compare</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #77756f; --line: #e3e1db; --grid: #ebe9e3;
+    --a: #c2410c; --b: #1d4ed8; --warn: #b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
+            --grid: #2a2926; --a: #fb923c; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a988f; --line: #33322e;
+            --grid: #2a2926; --a: #fb923c; --b: #60a5fa; --warn: #f59e0b; color-scheme: dark; }
+  :root[data-theme="light"] { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+  header { padding: 18px 24px 8px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  header .note { color: var(--muted); font-size: 12px; }
+  .pickers { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; padding: 8px 24px 12px; align-items: start; }
+  .pick label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .pick input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+  .pick .spec { font-size: 12px; color: var(--muted); margin-top: 4px; min-height: 18px; }
+  .pick .spec b { color: var(--ink); font-weight: 600; }
+  .warn { color: var(--warn); }
+  button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; margin-top: 21px; }
+  nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  nav button { margin: 0; border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 10px 12px; color: var(--muted); white-space: nowrap; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--ink); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 260px; }
+  .stage { padding: 16px 24px; }
+  canvas { display: block; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  aside { border-left: 1px solid var(--line); padding: 16px 20px; font-size: 13px; }
+  aside p { margin: 0 0 14px; color: var(--muted); }
+  aside .ctl { margin: 10px 0 16px; }
+  aside .ctl label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  aside input[type=range] { width: 100%; }
+  aside .ctl button { margin: 0; }
+  .filters { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-end; padding: 4px 24px 8px; }
+  .filters .group > .lbl { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .filters .lbl b { color: var(--ink); font-weight: 600; }
+  .range { position: relative; width: 260px; height: 22px; }
+  .range .track, .range .fill { position: absolute; top: 9px; height: 4px; border-radius: 2px; }
+  .range .track { left: 0; right: 0; background: var(--line); }
+  .range .fill { background: var(--ink); }
+  .range input { position: absolute; inset: 0; width: 100%; margin: 0; background: none; pointer-events: none; -webkit-appearance: none; appearance: none; }
+  .range input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: var(--panel); border: 2px solid var(--ink); cursor: pointer; }
+  .range input::-moz-range-thumb { pointer-events: auto; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); border: 2px solid var(--ink); cursor: pointer; }
+  .range input::-webkit-slider-runnable-track { background: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { margin: 0; padding: 4px 10px; font-size: 12px; border-radius: 999px; color: var(--muted); }
+  .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+  .count { font-size: 12px; color: var(--muted); padding-bottom: 3px; }
+  footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 24px 24px; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { margin: 0; border: none; border-radius: 0; padding: 5px 12px; font-size: 12px; color: var(--muted); background: var(--panel); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; } aside { border-left: none; border-top: 1px solid var(--line); }
+    .pickers { grid-template-columns: 1fr; } button { margin-top: 0; } .stage, header, .pickers, nav, .filters, footer { padding-left: 16px; padding-right: 16px; }
+    .range { width: 100%; } .filters .group { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Watch size compare</h1>
+  <span class="note">Each front shot is scaled from its case, measured in the photo, and the published diameter. Brand images: personal use only.</span>
+</header>
+
+<section class="filters">
+  <div class="group">
+    <div class="lbl">Case size <b id="szv"></b></div>
+    <div class="range"><div class="track"></div><div class="fill" id="szfill"></div>
+      <input type="range" id="szlo" step="0.5" aria-label="Smallest case size">
+      <input type="range" id="szhi" step="0.5" aria-label="Largest case size"></div>
+  </div>
+  <div class="group">
+    <div class="lbl">Brands</div>
+    <div class="chips" id="brands"></div>
+  </div>
+  <div class="count" id="count"></div>
+</section>
+
+<section class="pickers">
+  <div class="pick">
+    <label><span class="dot" style="background:var(--a)"></span>Watch A</label>
+    <input id="qa" list="opts" autocomplete="off" placeholder="brand, model or reference">
+    <div class="spec" id="sa"></div>
+  </div>
+  <div class="pick">
+    <label><span class="dot" style="background:var(--b)"></span>Watch B</label>
+    <input id="qb" list="opts" autocomplete="off" placeholder="brand, model or reference">
+    <div class="spec" id="sb"></div>
+  </div>
+  <button id="swap" title="Swap A and B">⇄ Swap</button>
+  <datalist id="opts"></datalist>
+</section>
+
+<nav id="tabs"></nav>
+<main>
+  <div class="stage"><canvas id="cv"></canvas></div>
+  <aside id="side"></aside>
+</main>
+<footer>
+  <span>Case size is the diameter, or the width of rectangular cases.</span>
+  <span class="seg" role="group" aria-label="Theme" id="theme">
+    <button data-t="light">Light</button><button data-t="dark">Dark</button><button data-t="system">System</button>
+  </span>
+</footer>
+
+<script>
+const VIEWS = [
+  { id: "split", name: "Split",
+    about: "The left half of A joined to the right half of B along the symmetry axis. Watches are mirror-symmetric, so it reads as one watch that changes size in the middle." },
+  { id: "side", name: "Side by side",
+    about: "Both at true scale with their case centres on one line, over a 5 mm grid." },
+  { id: "outline", name: "Outline",
+    about: "One watch as the photo, the other as a traced outline over it: where its case, lugs and bracelet would end." },
+];
+const H = 620, CLIP = H - 64;
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let W = [], byV = {}, A, B, view = "split";
+const prefs = { pxmm: 7, outlineOf: "B", circles: true, theme: "system", sizeLo: null, sizeHi: null, brands: null };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem("watchsize-compare") || "{}")); } catch (e) {}
+const savePrefs = () => { try { localStorage.setItem("watchsize-compare", JSON.stringify(prefs)); } catch (e) {} };
+
+const short = w => w.title.replace(/^(Rolex|TUDOR|Longines)\s+/i, "").split(/ watch| - |:/)[0];
+const label = w => `${w.brand} · ${short(w)} · ${w.v}`;
+const size = w => w.d || w.w;
+const sizeOf = w => w.d ? `Ø ${w.d} mm` : `${w.w} × ${w.l} mm`;
+
+// ---------------------------------------------------------------- theme
+function applyTheme() {
+  if (prefs.theme === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", prefs.theme);
+  document.querySelectorAll("#theme button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === prefs.theme)));
+  outlinesReset(); draw();
+}
+document.querySelectorAll("#theme button").forEach(b => b.onclick = () => { prefs.theme = b.dataset.t; savePrefs(); applyTheme(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (prefs.theme === "system") applyTheme(); });
+
+// ---------------------------------------------------------------- filters: case size range and brands
+let SIZE_MIN = 0, SIZE_MAX = 60;
+function inFilter(w) {
+  return size(w) >= prefs.sizeLo && size(w) <= prefs.sizeHi && prefs.brands.includes(w.brand);
+}
+function setupFilters() {
+  SIZE_MIN = Math.floor(Math.min(...W.map(size))); SIZE_MAX = Math.ceil(Math.max(...W.map(size)));
+  if (prefs.sizeLo == null || prefs.sizeLo < SIZE_MIN || prefs.sizeLo > SIZE_MAX) prefs.sizeLo = SIZE_MIN;
+  if (prefs.sizeHi == null || prefs.sizeHi > SIZE_MAX || prefs.sizeHi < SIZE_MIN) prefs.sizeHi = SIZE_MAX;
+  const brands = [...new Set(W.map(w => w.brand))].sort();
+  if (!Array.isArray(prefs.brands)) prefs.brands = brands;
+  prefs.brands = prefs.brands.filter(b => brands.includes(b));
+  const lo = document.getElementById("szlo"), hi = document.getElementById("szhi");
+  for (const el of [lo, hi]) { el.min = SIZE_MIN; el.max = SIZE_MAX; }
+  lo.value = prefs.sizeLo; hi.value = prefs.sizeHi;
+  const onSize = which => () => {
+    let a = parseFloat(lo.value), b = parseFloat(hi.value);
+    if (a > b) { if (which === "lo") b = a; else a = b; lo.value = a; hi.value = b; }
+    prefs.sizeLo = a; prefs.sizeHi = b; savePrefs(); applyFilters();
+  };
+  lo.oninput = onSize("lo"); hi.oninput = onSize("hi");
+  const chips = document.getElementById("brands");
+  chips.innerHTML = `<button class="chip" data-all>All</button>` +
+    brands.map(b => `<button class="chip" data-b="${b}">${b.replace("Jaeger-LeCoultre", "JLC")}</button>`).join("");
+  chips.querySelectorAll("[data-b]").forEach(c => c.onclick = () => {
+    const b = c.dataset.b;
+    prefs.brands = prefs.brands.includes(b) ? prefs.brands.filter(x => x !== b) : [...prefs.brands, b];
+    savePrefs(); applyFilters();
+  });
+  chips.querySelector("[data-all]").onclick = () => {
+    prefs.brands = prefs.brands.length === brands.length ? [] : brands; savePrefs(); applyFilters();
+  };
+  applyFilters();
+}
+function applyFilters() {
+  const lo = prefs.sizeLo, hi = prefs.sizeHi, span = SIZE_MAX - SIZE_MIN || 1;
+  document.getElementById("szv").textContent = `${lo}–${hi} mm`;
+  const fill = document.getElementById("szfill");
+  fill.style.left = `${(lo - SIZE_MIN) / span * 100}%`; fill.style.right = `${(SIZE_MAX - hi) / span * 100}%`;
+  const all = document.querySelectorAll("#brands [data-b]");
+  all.forEach(c => c.setAttribute("aria-pressed", String(prefs.brands.includes(c.dataset.b))));
+  document.querySelector("#brands [data-all]").setAttribute("aria-pressed", String(prefs.brands.length === all.length));
+  const shown = W.filter(inFilter);
+  document.getElementById("opts").innerHTML = shown.map(w => `<option value="${label(w).replace(/"/g, "&quot;")}">`).join("");
+  document.getElementById("count").textContent =
+    `${shown.length.toLocaleString()} of ${W.length.toLocaleString()} watches` +
+    (A && B && !(inFilter(A) && inFilter(B)) ? " · A or B is outside the filter" : "");
+}
+
+// ---------------------------------------------------------------- data, state, URL
+fetch("/api/watches").then(r => r.json()).then(data => {
+  W = data; W.forEach(w => byV[w.v] = w);
+  const q = new URLSearchParams(location.hash.slice(1));
+  view = VIEWS.some(v => v.id === q.get("v")) ? q.get("v") : "split";
+  A = byV[q.get("a")] || byV["124060-0001"] || W[0];
+  B = byV[q.get("b")] || byV["79000N-0001"] || W[1] || W[0];
+  for (const [id, key] of [["qa", "a"], ["qb", "b"]]) {
+    const el = document.getElementById(id);
+    el.addEventListener("change", () => {
+      const w = W.find(w => label(w) === el.value) || byV[el.value.trim()];
+      if (w) { if (key === "a") A = w; else B = w; render(); }
+    });
+    el.addEventListener("focus", () => el.select());
+  }
+  document.getElementById("swap").onclick = () => { [A, B] = [B, A]; render(); };
+  document.getElementById("tabs").innerHTML = VIEWS.map(v => `<button data-v="${v.id}">${v.name}</button>`).join("");
+  document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
+  setupFilters();
+  render();
+});
+
+function spec(w) {
+  const bits = [`<b>${sizeOf(w)}</b>`];
+  if (w.ltl) bits.push(`lug-to-lug ${w.ltl}`);
+  if (w.t) bits.push(`${w.t} thick`);
+  if (w.lw) bits.push(`lugs ${w.lw}`);
+  if (!w.ok) bits.push(`<span class="warn" title="${(w.note || "").replace(/"/g, "&quot;")}">scale doubtful</span>`);
+  return bits.join(" · ");
+}
+
+function render() {
+  history.replaceState(null, "", `#v=${view}&a=${encodeURIComponent(A.v)}&b=${encodeURIComponent(B.v)}`);
+  document.getElementById("qa").value = label(A); document.getElementById("qb").value = label(B);
+  document.getElementById("sa").innerHTML = spec(A); document.getElementById("sb").innerHTML = spec(B);
+  if (prefs.brands) applyFilters();
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
+  let ctl = "";
+  if (view === "outline") ctl += `<div class="ctl"><button data-flip>Outline ${prefs.outlineOf === "B" ? "B over A" : "A over B"} ⇄</button></div>
+     <div class="ctl"><label><input type="checkbox" data-k="circles" ${prefs.circles ? "checked" : ""}> case size (published)</label></div>`;
+  ctl += `<div class="ctl"><label>Screen scale <span id="pv">${prefs.pxmm.toFixed(1)}</span> px/mm. For life size, set it so the 50 mm bar measures 5 cm.</label>
+     <input type="range" min="3" max="12" step="0.1" value="${prefs.pxmm}" data-k="pxmm"></div>`;
+  document.getElementById("side").innerHTML = `<p>${VIEWS.find(v => v.id === view).about}</p>${ctl}`;
+  document.querySelectorAll("#side [data-k]").forEach(el => el.oninput = () => {
+    const k = el.dataset.k; prefs[k] = el.type === "checkbox" ? el.checked : parseFloat(el.value); savePrefs();
+    if (k === "pxmm") document.getElementById("pv").textContent = prefs.pxmm.toFixed(1);
+    draw();
+  });
+  const flip = document.querySelector("#side [data-flip]");
+  if (flip) flip.onclick = () => { prefs.outlineOf = prefs.outlineOf === "B" ? "A" : "B"; savePrefs(); render(); };
+  draw();
+}
+
+// ---------------------------------------------------------------- images
+const imgs = {};
+function img(w) {
+  if (!imgs[w.v]) { const im = new Image(); im.src = w.img; im.onload = draw; imgs[w.v] = im; }
+  const im = imgs[w.v];
+  return im.complete && im.naturalWidth ? im : null;
+}
+// watch mask from the image: alpha, or (opaque JPEGs) difference from the corner backdrop colour
+function pixels(im, ow, oh) {
+  const c = document.createElement("canvas"); c.width = ow; c.height = oh;
+  const o = c.getContext("2d"); o.drawImage(im, 0, 0, ow, oh);
+  return [c, o, o.getImageData(0, 0, ow, oh)];
+}
+function opaque(px) { for (let i = 3; i < px.length; i += 4 * 97) if (px[i] < 255) return false; return true; }
+// how far each pixel is from the backdrop. Backdrops are gradients (Cartier: lighter at the top),
+// so the backdrop is modelled per row, blending from the left edge's colour to the right edge's.
+function backdropDiff(px, ow, oh) {
+  const diff = new Float32Array(ow * oh), e = Math.max(1, Math.round(ow / 180));
+  for (let y = 0; y < oh; y++) {
+    const L = [0, 0, 0], R = [0, 0, 0];
+    for (let x = 0; x < e; x++) for (let k = 0; k < 3; k++) {
+      L[k] += px[(y * ow + x) * 4 + k] / e; R[k] += px[(y * ow + ow - 1 - x) * 4 + k] / e;
+    }
+    for (let x = 0; x < ow; x++) {
+      const t = x / (ow - 1), i = (y * ow + x) * 4;
+      let d = 0;
+      for (let k = 0; k < 3; k++) d = Math.max(d, Math.abs(px[i + k] - (L[k] + (R[k] - L[k]) * t)));
+      diff[y * ow + x] = d;
+    }
+  }
+  return diff;
+}
+const cutouts = {};
+function source(im) {        // opaque JPEGs (Cartier): make the backdrop transparent, soft-edged
+  if (!(im.src in cutouts)) {
+    const [c, o, d] = pixels(im, im.naturalWidth, im.naturalHeight), px = d.data;
+    if (!opaque(px)) cutouts[im.src] = null;
+    else {
+      const diff = backdropDiff(px, im.naturalWidth, im.naturalHeight);
+      for (let j = 0; j < diff.length; j++) px[j * 4 + 3] = Math.max(0, Math.min(255, (diff[j] - 6) * 9));
+      o.putImageData(d, 0, 0); cutouts[im.src] = c;
+    }
+  }
+  return cutouts[im.src] || im;
+}
+
+// ---------------------------------------------------------------- drawing
+function setup() {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth;
+  cv.width = w * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, H);
+  return w;
+}
+function place(w, cx, cy, S) {       // w's case centre on (cx, cy), at S screen px per mm
+  const k = S / w.ppm;
+  return { x: cx - w.ax * k, y: cy - w.cy * k, w: w.iw * k, h: w.ih * k };
+}
+function withClip(x, y, cw, ch, fn) { ctx.save(); ctx.beginPath(); ctx.rect(x, y, cw, ch); ctx.clip(); fn(); ctx.restore(); }
+function drawWatch(w, cx, cy, S) {
+  const im = img(w); if (!im) return;
+  const p = place(w, cx, cy, S);
+  withClip(0, 0, cv.clientWidth, CLIP, () => ctx.drawImage(source(im), p.x, p.y, p.w, p.h));
+}
+// silhouette only: backdrop is what connects to the image border; enclosed gaps (a white dial
+// close to the backdrop colour, gaps between bracelet links) become watch
+function fillHoles(m, ow, oh) {
+  const seen = new Uint8Array(ow * oh), stack = new Int32Array(ow * oh); let n = 0;
+  const push = j => { if (!m[j] && !seen[j]) { seen[j] = 1; stack[n++] = j; } };
+  for (let x = 0; x < ow; x++) { push(x); push((oh - 1) * ow + x); }
+  for (let y = 0; y < oh; y++) { push(y * ow); push(y * ow + ow - 1); }
+  while (n) {
+    const j = stack[--n], x = j % ow;
+    if (x > 0) push(j - 1); if (x < ow - 1) push(j + 1);
+    if (j >= ow) push(j - ow); if (j < (oh - 1) * ow) push(j + ow);
+  }
+  for (let j = 0; j < m.length; j++) if (!seen[j]) m[j] = 1;
+}
+let outlines = {};
+function outlinesReset() { outlines = {}; }
+function outline(w, cx, cy, S, color) {
+  const im = img(w); if (!im) return;
+  const p = place(w, cx, cy, S), dpr = window.devicePixelRatio || 1, key = `${w.v}|${S}|${dpr}|${color}`;
+  if (!outlines[key]) {
+    const ow = Math.ceil(p.w * dpr), oh = Math.ceil(p.h * dpr);
+    const [c, o, d] = pixels(im, ow, oh), px = d.data, op = opaque(px), diff = op ? backdropDiff(px, ow, oh) : null;
+    const m = new Uint8Array(ow * oh);
+    for (let j = 0; j < m.length; j++) m[j] = op ? diff[j] > 28 : px[j * 4 + 3] >= 128;
+    fillHoles(m, ow, oh);
+    const out = o.createImageData(ow, oh), q = out.data, r = Math.max(2, Math.round(2 * dpr));
+    const [cr, cg, cb] = color.replace("#", "").match(/\w\w/g).map(h => parseInt(h, 16));
+    for (let y = r; y < oh - r; y++) for (let x = r; x < ow - r; x++) {
+      const j = y * ow + x; if (!m[j]) continue;
+      const i = j * 4; q[i] = cr; q[i + 1] = cg; q[i + 2] = cb;
+      q[i + 3] = (!m[j - r] || !m[j + r] || !m[j - r * ow] || !m[j + r * ow]) ? 255 : 38;   // edge, light tint inside
+    }
+    o.clearRect(0, 0, ow, oh); o.putImageData(out, 0, 0); outlines[key] = c;
+  }
+  withClip(0, 0, cv.clientWidth, CLIP, () => ctx.drawImage(outlines[key], p.x, p.y, p.w, p.h));
+}
+function grid(w, S, cx, cy) {
+  ctx.save(); ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  const step = 5 * S;
+  for (let x = cx % step; x < w; x += step) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, CLIP); ctx.stroke(); }
+  for (let y = cy % step; y < CLIP; y += step) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  ctx.restore();
+}
+function caseShape(w, cx, cy, S, color) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.beginPath();
+  if (w.d) ctx.arc(cx, cy, w.d * S / 2, 0, Math.PI * 2); else ctx.rect(cx - w.w * S / 2, cy - w.l * S / 2, w.w * S, w.l * S);
+  ctx.stroke(); ctx.restore();
+}
+function dimension(x1, x2, y, text, color) {
+  ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1.2; ctx.beginPath();
+  ctx.moveTo(x1, y); ctx.lineTo(x2, y);
+  for (const x of [x1, x2]) { ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5); }
+  ctx.stroke(); ctx.font = "600 12px -apple-system, sans-serif"; ctx.textAlign = "center"; ctx.fillText(text, (x1 + x2) / 2, y - 8);
+  ctx.restore();
+}
+function caption(w, x, y, color, align = "center") {
+  ctx.save(); ctx.textAlign = align; ctx.fillStyle = color; ctx.font = "600 13px -apple-system, sans-serif";
+  ctx.fillText(`${w.brand} ${short(w)}`.slice(0, 48), x, y);
+  ctx.fillStyle = css("--muted"); ctx.font = "12px -apple-system, sans-serif";
+  ctx.fillText([sizeOf(w), w.ltl && `L2L ${w.ltl}`, w.t && `${w.t} thick`, w.v].filter(Boolean).join(" · "), x, y + 16);
+  ctx.restore();
+}
+function footnote(text) {
+  ctx.fillStyle = css("--muted"); ctx.font = "12px -apple-system, sans-serif"; ctx.textAlign = "left"; ctx.fillText(text, 12, H - 8);
+}
+
+function draw() {
+  if (!A || !B) return;
+  const w = setup(), S = prefs.pxmm, ca = css("--a"), cb = css("--b"), cy = CLIP * 0.52;
+  const diff = size(B) - size(A), both = A.d && B.d ? "in diameter" : "in width";
+  const diffText = `B is ${diff >= 0 ? "+" : ""}${diff.toFixed(1)} mm (${diff >= 0 ? "+" : ""}${(diff / size(A) * 100).toFixed(0)}%) ${both}`;
+  if (view === "split") {
+    const x = w / 2; grid(w, S, x, cy);
+    withClip(0, 0, x, H, () => drawWatch(A, x, cy, S));
+    withClip(x, 0, w - x, H, () => drawWatch(B, x, cy, S));
+    ctx.save(); ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(x, 44); ctx.lineTo(x, CLIP); ctx.stroke(); ctx.restore();
+    dimension(x - size(A) * S / 2, x, 54, `${size(A) / 2} mm`, ca); dimension(x, x + size(B) * S / 2, 54, `${size(B) / 2} mm`, cb);
+    caption(A, x - 16, H - 40, ca, "right"); caption(B, x + 16, H - 40, cb, "left");
+  }
+  if (view === "side") {
+    const xa = w * 0.3, xb = w * 0.7; grid(w, S, xa, cy);
+    ctx.save(); ctx.strokeStyle = css("--muted"); ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke(); ctx.restore();
+    drawWatch(A, xa, cy, S); drawWatch(B, xb, cy, S);
+    for (const [wt, x, c] of [[A, xa, ca], [B, xb, cb]]) {
+      dimension(x - size(wt) * S / 2, x + size(wt) * S / 2, 54, wt.d ? `Ø ${wt.d} mm` : `${wt.w} mm wide`, c);
+      caption(wt, x, H - 40, c);
+    }
+  }
+  if (view === "outline") {
+    const x = w / 2; grid(w, S, x, cy);
+    const [base, over, cBase, cOver] = prefs.outlineOf === "B" ? [A, B, ca, cb] : [B, A, cb, ca];
+    drawWatch(base, x, cy, S); outline(over, x, cy, S, cOver);
+    if (prefs.circles) { caseShape(base, x, cy, S, cBase); caseShape(over, x, cy, S, cOver); }
+    caption(base, x - 16, H - 40, cBase, "right"); caption(over, x + 16, H - 40, cOver, "left");
+  }
+  footnote(`5 mm grid · ${diffText}`);
+  // 50 mm bar, for setting the screen scale to life size
+  const bw = 50 * S;
+  ctx.save(); ctx.strokeStyle = css("--muted"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(12, 18); ctx.lineTo(12 + bw, 18);
+  for (const x of [12, 12 + bw]) { ctx.moveTo(x, 12); ctx.lineTo(x, 24); }
+  ctx.stroke(); ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "left"; ctx.fillText("50 mm", 14, 38); ctx.restore();
+}
+window.addEventListener("resize", draw);
+applyTheme();
+</script>
+</body>
+</html>

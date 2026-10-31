@@ -83,7 +83,7 @@ def test_upgrade_from_001_keeps_data(tmp_path):
                  fetch={}, brands=[BrandConfig(slug="rolex", name="Rolex")])
     conn = db.connect(cfg)
     assert db.migrate(conn) == ["002_rectangular_discontinued", "003_variants_prices", "004_fetch_all_models",
-                                "005_variant_images"]
+                                "005_variant_images", "006_image_calibration"]
     assert db.migrate(conn) == []
     assert conn.execute("SELECT ref, discontinued FROM reference").fetchall() == [{"ref": "126300", "discontinued": None}]
     assert conn.execute("SELECT count(*) AS n FROM attribute WHERE name LIKE 'case_%%_mm'").fetchone()["n"] == 3

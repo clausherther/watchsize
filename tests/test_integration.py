@@ -413,3 +413,51 @@ def test_image_links_and_downloads(env, tmp_path):
     with FakeDownloader(cfg, conn, log=lambda m: None) as dl:
         counts = dl.run(images.to_download(conn, ["rolex", "omega", "tudor"]))
     assert sum(sum(v for k, v in c.items() if k not in ("total", "stopped")) for c in counts.values()) == 1
+
+
+def test_calibrate_and_compare_page(env, tmp_path):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+    from functools import partial
+    from http.server import ThreadingHTTPServer
+
+    from test_calibrate import watch
+    from watchsize import calibrate, compare
+    from watchsize.sources import Image
+
+    cfg, conn = env
+    run(cfg, conn)
+    cfg.images_dir = tmp_path / "images"
+    (cfg.images_dir / "rolex").mkdir(parents=True)
+    watch(radius=82).save(cfg.images_dir / "rolex" / "126300-0001.png")          # 164 px case
+    v = conn.execute("SELECT id, last_fetch_id FROM variant WHERE variant_ref = '126300-0001'").fetchone()
+    pipeline.store_images(conn, v["id"], v["last_fetch_id"], [Image("https://img.rolex.test/f.png", "front")])
+    conn.execute("""UPDATE variant_image SET path = 'rolex/126300-0001.png', width = 400, height = 600
+                    WHERE url = 'https://img.rolex.test/f.png'""")
+    conn.commit()
+
+    counts = calibrate.calibrate(cfg, conn, ["rolex", "omega"], log=lambda m: None)
+    assert counts == {"rolex": {"ok": 1}}
+    f = conn.execute("SELECT * FROM variant_front_image WHERE variant_id = %s", (v["id"],)).fetchone()
+    assert f["calibration"] == "ok" and abs(f["px_per_mm"] - 164 / 41) < 0.06
+    assert calibrate.calibrate(cfg, conn, ["rolex"], log=lambda m: None) == {}           # nothing new
+    assert calibrate.calibrate(cfg, conn, ["rolex"], redo=True, log=lambda m: None) == {"rolex": {"ok": 1}}
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(compare.Handler, cfg=cfg))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        data = json.loads(urllib.request.urlopen(base + "/api/watches").read())
+        assert [w["v"] for w in data] == ["126300-0001"]
+        w = data[0]
+        assert w["d"] == 41 and w["ok"] and abs(w["ppm"] - 4.0) < 0.06 and w["img"] == "/images/rolex/126300-0001.png"
+        assert urllib.request.urlopen(base + w["img"]).read()[:4] == b"\x89PNG"
+        assert b"Watch size compare" in urllib.request.urlopen(base + "/").read()
+        for bad in ("/images/../watchsize.toml", "/images/%2e%2e/%2e%2e/etc/passwd", "/nope"):
+            with pytest.raises(urllib.error.HTTPError):
+                urllib.request.urlopen(base + bad)
+    finally:
+        server.shutdown()
+        server.server_close()

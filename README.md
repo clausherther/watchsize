@@ -220,6 +220,34 @@ JOIN watchsize.variant v ON v.id = i.variant_id WHERE v.variant_ref = '126300-00
 counts links and files per brand. Links that drop off a page are deleted; a downloaded one is kept
 with its file.
 
+## Comparing sizes
+
+`watchsize compare` opens a local page (http://127.0.0.1:8765, this machine only) that draws two
+watches at true scale from their front shots:
+
+* **Split**: the left half of A joined to the right half of B along the symmetry axis.
+* **Side by side**: case centres on one line, over a 5 mm grid, with the diameters marked.
+* **Outline**: one watch as the photo, the other as a traced outline over it.
+
+The choice is kept in the URL (`#v=split&a=124060-0001&b=79000N-0001`), so a comparison can be
+bookmarked. At the top, a case-size range and brand buttons narrow the watches the pickers offer;
+a screen-scale slider with a 50 mm bar sets the drawing to life size (hold a ruler to it); Light /
+Dark / System at the bottom. Those settings are remembered in the browser.
+
+That needs each photo's scale, which `watchsize calibrate` measures (`watchsize images` also runs it
+on new downloads). The watch is the opaque part of the image; the strap at both ends gives the
+symmetry axis, and the case half-width is axis to case edge on the side without the crown, after
+filtering out narrow bumps like pushers. The case centre is where the silhouette best matches its
+own mirror images (top/bottom over case and lugs; left/right over the bands above and below the
+crown and pushers), which keeps flared lugs from pulling it off the dial's centre. Measured width ÷ published diameter (or width, for
+rectangular cases) = px per mm. Rolex, JLC, Longines and Tudor turn out to shoot every watch at one
+scale (Rolex 9.44 px/mm, all 1,468 within ±5%), which confirms the measuring; Omega and Cartier fit
+each watch to the frame. A measurement is **doubtful** when the strap is as wide as the case
+(double-wrap straps), the shot isn't mirror-symmetric (Cartier's Reflection bangles), or a one-scale
+brand's photo is more than 8% off its watches of similar size. The page marks those. Watches without
+a published case size can't be calibrated (mostly Cartier jewellery and some JLC). After correcting
+a diameter, `watchsize calibrate --redo`.
+
 ## Everyday commands
 
 | command | what it does |
@@ -235,6 +263,8 @@ with its file.
 | `watchsize export --out mens.csv` | men's dataset (`--all` for everything) |
 | `watchsize export --variants --out variants.csv` | one row per men's variant: bracelet, clasp, dial, price + dimensions, front image |
 | `watchsize images` | download each variant's main front shot to `data/images/<brand>/` (`--mens`, `--limit N`) |
+| `watchsize calibrate` | measure each new front shot's scale (`--redo` for all of them) |
+| `watchsize compare` | local page comparing two watches at true scale |
 
 ## Being a polite visitor
 
@@ -271,7 +301,7 @@ product-URL recogniser, product parser, image links), register it in `sources/__
 `page_fetch` (every request + cache path) · `observation` (values per page) ·
 `reference_attribute` (resolved values, status, manual overrides) · `attribute` (what's tracked,
 units, tolerances, `level` reference/variant) · `variant_price` (price history) · `variant_image`
-(image links, role, position; downloaded file for front shots) · `scrape_run` ·
+(image links, role, position; downloaded file and scale calibration for front shots) · `scrape_run` ·
 views `reference_spec` / **`mens_spec`** (per reference), `variant_spec` / **`mens_variant_spec`**
 (per variant), `variant_current_price`, `variant_attribute_latest`, `variant_image_current`,
 `variant_front_image`.

@@ -48,3 +48,19 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
 - Images are the brands' copyrighted material: personal use only. Don't add sharing or publishing.
 - Image fixtures (`tests/fixtures/*_images.html`) are the image markup cut from real cached pages,
   including other watches' images as distractors.
+
+## Size comparison (Oct 2026)
+- `watchsize calibrate` (src/watchsize/calibrate.py, sql/006) measures the case in each front shot:
+  axis_x, center_y, case_width_px, px_per_mm, calibration ok/doubtful/failed + note. Pillow and numpy
+  are dependencies for this. `watchsize compare` (compare.py + web/compare.html) serves the page on
+  127.0.0.1 only; it computes px/mm from the current published size, so `watchsize set` fixes apply.
+- Rolex, JLC, Longines and Tudor shoot at one scale per brand; that's the sanity check, not the
+  calibration (Tudor frames its small watches ~10% larger, so compare with similar sizes).
+- Doubt rules were set from looking at the measured outliers: double-wrap straps (strap ≈ case
+  width), asymmetric shots (bangles, symmetry < 0.5), >8% off the brand's similar-size scale.
+- Case centre = mirror-symmetry search (calibrate._symmetry_centre), not the widest rows: those drift
+  on flared/straight-sided cases (Omega 300M was 1.4 mm off). Checked against the dark-bezel midpoint
+  on ~2,000 photos: median 0.1–0.25 mm. The left/right search skips the crown zone (±0.65 radii),
+  or Daytona pushers pull the axis.
+- Opaque backdrops (Cartier JPEGs) are gradients: modelled per row, left edge colour to right edge
+  colour, in both calibrate.py and the page. Keep the two in step.

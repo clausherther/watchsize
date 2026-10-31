@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import db, images, pipeline, review, sources, ui
+from . import calibrate, db, images, pipeline, review, sources, ui
 from .config import load_config
 from .fetch import Blocked, make_fetcher
 from .resolve import resolve
@@ -204,9 +204,29 @@ def cmd_images(cfg, conn, args):
         db.finish_run(conn, run_id, reason, counts)
     for slug, c in counts.items():
         log(f"[{slug}] " + ", ".join(f"{k} {v}" for k, v in c.items() if k != "stopped"))
+    if any(c.get("ok") for c in counts.values()):
+        log("calibrating the new front shots...")
+        for slug, c in calibrate.calibrate(cfg, conn, slugs, log=log).items():
+            log(f"[{slug}] calibrated: " + ", ".join(f"{k} {v}" for k, v in c.items()))
     log(f"files in {cfg.images_dir}; run ended: {reason}")
     log(f"log: {log.path}")
     return code
+
+
+def cmd_calibrate(cfg, conn, args):
+    """Measure the case in each downloaded front shot: its scale in px per mm."""
+    counts = calibrate.calibrate(cfg, conn, [b.slug for b in _brands(cfg, args)], redo=args.redo)
+    for slug, c in counts.items():
+        print(f"[{slug}] " + ", ".join(f"{k} {v}" for k, v in c.items()))
+    if not counts:
+        print("nothing to calibrate (--redo measures everything again)")
+
+
+def cmd_compare(cfg, conn, args):
+    """Local page comparing two watches at true scale."""
+    from . import compare
+    conn.close()                         # the server opens its own connection per request
+    compare.serve(cfg, args.port, open_browser=not args.no_browser)
 
 
 def cmd_resolve(cfg, conn, args):
@@ -359,6 +379,11 @@ def main(argv=None) -> int:
     sp = add("images", cmd_images, "download each variant's main front shot (links come from fetched pages)")
     sp.add_argument("--limit", type=int, help="max images per brand this run")
     sp.add_argument("--mens", action="store_true", help="men's references only")
+    sp = add("calibrate", cmd_calibrate, "measure each downloaded front shot's scale (px per mm)")
+    sp.add_argument("--redo", action="store_true", help="measure every front shot again (e.g. after a diameter fix)")
+    sp = add("compare", cmd_compare, "local page comparing two watches at true scale (http://127.0.0.1:8765)")
+    sp.add_argument("--port", type=int, default=8765)
+    sp.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     add("resolve", cmd_resolve, "recompute values and the men's flag from stored observations")
     add("status", cmd_status, "counts per brand, coverage per attribute, recent runs")
     sp = add("show", cmd_show, "everything about one reference (case ref or full variant code)")
