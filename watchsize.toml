@@ -37,6 +37,12 @@ variants_per_reference = 0       # product pages per case reference: 0 = every v
 refresh_after_days = 0           # re-fetch pages older than this to pick up price changes; 0 = never
 
 # One block per brand. `slug` must match a parser in src/watchsize/sources/.
+#
+# Watch types (dive, chronograph, gmt, pilot, dress): `type_families` names a brand's collections
+# that are of a type, matched against the collection name and the page URLs (so "/black-bay/" is
+# Tudor's Black Bay but not the Black Bay Chrono); `not_type_families` keeps a type off collections
+# the general rules would give it. The general rules (functions, water resistance, names, thin
+# cases) are in src/watchsize/types.py. Change these and run `watchsize resolve`.
 # Every model is fetched, men's and women's. Afterwards each reference is labelled men's or not
 # (is_mens, the mens_* views): the brand's own gender label if it has one (Rolex, Longines);
 # else not men's if it's in one of womens_families; else case diameter >= mens_min_diameter_mm
@@ -47,6 +53,7 @@ refresh_after_days = 0           # re-fetch pages older than this to pick up pri
 slug = "rolex"
 name = "Rolex"
 womens_families = ["lady-datejust"]
+type_families = { dive = ["submariner", "sea-dweller", "deepsea"], gmt = ["gmt-master"], pilot = ["air-king"] }
 
 [[brand]]
 slug = "omega"
@@ -59,11 +66,13 @@ slug = "tudor"
 name = "Tudor"
 mens_min_diameter_mm = 36
 womens_families = ["clair-de-rose"]
+type_families = { dive = ["/black-bay/", "/black-bay-54/", "/black-bay-58/", "/black-bay-68/", "/black-bay-bronze/", "pelagos"] }
 
 [[brand]]
 slug = "longines"
 name = "Longines"
 mens_min_diameter_mm = 36
+type_families = { dive = ["legend-diver", "hydroconquest"], pilot = ["spirit", "pilot"] }
 
 [[brand]]
 slug = "jlc"
@@ -77,6 +86,8 @@ slug = "breitling"
 name = "Breitling"
 # Was blocked by a Cloudflare challenge until Nov 2026; answers plain requests again.
 mens_min_diameter_mm = 36
+type_families = { dive = ["superocean"], pilot = ["navitimer", "aviator-8", "classic-avi", "avenger"] }
+not_type_families = { dive = ["avenger"] }      # 300 m, but Breitling's aviation line
 
 [[brand]]
 slug = "cartier"
@@ -94,6 +105,7 @@ mens_min_diameter_mm = 36
 slug = "iwc"
 name = "IWC"
 mens_min_diameter_mm = 36
+type_families = { dive = ["aquatimer"], pilot = ["pilot-watches"] }
 
 [[brand]]
 slug = "vacheron"
@@ -108,6 +120,7 @@ name = "Patek Philippe"
 mens_min_diameter_mm = 36
 mens_min_length_mm = 33
 womens_families = ["twenty4"]       # Twenty~4, Patek's women's line
+not_type_families = { dress = ["aquanaut", "nautilus", "cubitus"] }   # thin, but sports watches
 
 # TAG Heuer: product pages are behind an Akamai bot-manager challenge. Left out on purpose.
 # Blancpain: its site sits behind Akamai, which returns "Access Denied" to automated

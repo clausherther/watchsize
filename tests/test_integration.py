@@ -487,3 +487,35 @@ def test_calibrate_and_compare_page(env, tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_watch_types(env):
+    from watchsize import compare
+    cfg, conn = env
+    run(cfg, conn)
+    rules = {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families,
+                      {"dive": ["submariner"]} if b.slug == "rolex" else {}, {}) for b in cfg.brands}
+    resolve(conn, rules)
+    types = {r["ref"]: r["types"] for r in conn.execute("SELECT ref, types FROM reference_spec")}
+    assert types["210.30.42.20"] == ["dive"]                       # Omega Diver 300M: 300 m
+    assert types["126300"] is None                                 # Datejust: none of the rules
+
+    # by hand: Datejust "dress", Diver 300M not "dive"; both survive re-resolving
+    rid = lambda ref: conn.execute("SELECT id FROM reference WHERE ref = %s", (ref,)).fetchone()["id"]
+    review.set_types(conn, rid("126300"), ["dress"], "my call")
+    review.set_types(conn, rid("210.30.42.20"), ["no-dive"], None)
+    resolve(conn, rules)
+    resolve(conn, rules)
+    types = {r["ref"]: r["types"] for r in conn.execute("SELECT ref, types FROM reference_spec")}
+    assert types["126300"] == ["dress"] and types["210.30.42.20"] is None
+    why = conn.execute("SELECT source, reason FROM reference_type WHERE reference_id = %s", (rid("126300"),)).fetchone()
+    assert (why["source"], why["reason"]) == ("manual", "my call")
+    assert "kept off by hand" in review.show_types(conn, rid("210.30.42.20"))
+    v = conn.execute("SELECT types FROM variant_spec WHERE variant_ref = '126300-0001'").fetchone()
+    assert v["types"] == ["dress"]                                 # variant views carry the reference's types
+
+    review.set_types(conn, rid("210.30.42.20"), [], None, reset=True)
+    resolve(conn, rules)
+    assert conn.execute("SELECT types FROM reference_spec WHERE ref = '210.30.42.20'").fetchone()["types"] == ["dive"]
+    with pytest.raises(SystemExit):
+        review.set_types(conn, rid("126300"), ["field"], None)

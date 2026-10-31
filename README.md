@@ -234,6 +234,35 @@ JOIN watchsize.variant v ON v.id = i.variant_id WHERE v.variant_ref = '126300-00
 counts links and files per brand. Links that drop off a page are deleted; a downloaded one is kept
 with its file.
 
+## Watch types
+
+Each reference gets its types (`dive`, `chronograph`, `gmt`, `pilot`, `dress`; a dive chronograph
+has two) when `watchsize resolve` runs, like the men's label. In this order:
+
+1. **Collections named in `watchsize.toml`**: `type_families` per brand, e.g. Rolex
+   `dive = ["submariner", "sea-dweller", "deepsea"]`, matched against the collection name and page
+   URLs (`"/black-bay/"` is Tudor's Black Bay but not the Black Bay Chrono). The most reliable rule.
+2. **What the pages say**: a chronograph or GMT / world-time function; for dive, 300 m+ water
+   resistance, or a water-resistance rating that names the watch a diver ("300m / 1000ft diver's").
+3. **The name**: "diver", "GMT", "world time", "pilot", "aviator" in the title or collection.
+4. **Dress**: a thin case (≤ 9.5 mm) with ≤ 50 m water resistance and none of the above.
+5. **`not_type_families`** keeps a type off collections the rules would give it (Breitling's Avenger
+   has 300 m but is an aviation line; Patek's Aquanaut is thin but a sports watch).
+
+Manual decisions win and survive re-resolving:
+
+```sh
+watchsize type 126610LN                 # its types, and why
+watchsize type SBGA229 dive --note "200 m diver"
+watchsize type 5227G no-dress           # keep a rule's type off
+watchsize type SBGA229 --reset          # back to the rules alone
+```
+
+`reference_spec` / `variant_spec` (and the `mens_*` views, exports and the compare page's data)
+have a `types` column; `reference_type` holds each type with its source (rule / manual) and reason;
+`watchsize status` counts men's references per brand and type. Not caught by the rules: Grand
+Seiko's 200 m divers (their pages say just "20 bar"); tag them by hand.
+
 ## Comparing sizes
 
 `watchsize compare` opens a local page (http://127.0.0.1:8765, this machine only) that draws two
@@ -281,6 +310,7 @@ a diameter, `watchsize calibrate --redo`.
 | `watchsize export --variants --out variants.csv` | one row per men's variant: bracelet, clasp, dial, price + dimensions, front image |
 | `watchsize images` | download each variant's main front shot to `data/images/<brand>/` (`--mens`, `--limit N`) |
 | `watchsize calibrate` | measure each new front shot's scale (`--redo` for all of them) |
+| `watchsize type 126610LN [dive] [no-dress]` | show a reference's types and why, or decide them by hand |
 | `watchsize compare` | local page comparing two watches at true scale |
 
 ## Being a polite visitor
@@ -318,7 +348,8 @@ product-URL recogniser, product parser, image links), register it in `sources/__
 `page_fetch` (every request + cache path) · `observation` (values per page) ·
 `reference_attribute` (resolved values, status, manual overrides) · `attribute` (what's tracked,
 units, tolerances, `level` reference/variant) · `variant_price` (price history) · `variant_image`
-(image links, role, position; downloaded file and scale calibration for front shots) · `scrape_run` ·
+(image links, role, position; downloaded file and scale calibration for front shots) ·
+`reference_type` (types, source, reason) and `reference_type_manual` · `scrape_run` ·
 views `reference_spec` / **`mens_spec`** (per reference), `variant_spec` / **`mens_variant_spec`**
 (per variant), `variant_current_price`, `variant_attribute_latest`, `variant_image_current`,
 `variant_front_image`.

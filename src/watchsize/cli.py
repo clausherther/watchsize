@@ -39,7 +39,9 @@ def _brands(cfg, args):
 
 
 def _cutoffs(cfg):
-    return {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families) for b in cfg.brands}
+    """Per-brand rules for resolve: men's cut-offs, women's collections, type collections."""
+    return {b.slug: (b.mens_min_diameter_mm, b.mens_min_length_mm, b.womens_families,
+                     b.type_families, b.not_type_families) for b in cfg.brands}
 
 
 def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) -> int:
@@ -278,6 +280,18 @@ def cmd_status(cfg, conn, args):
         "SELECT count(*) AS n FROM mens_variant_spec WHERE price IS NOT NULL AND status <> 'fetched'").fetchone()["n"]
     if priced:
         print(f"  (+ {priced} variants priced from a sibling's page without being fetched)")
+    print("\nmen's references by type (rules + manual; `watchsize type REF` shows why):")
+    from .types import TYPES
+    trows = conn.execute(
+        """SELECT b.name, count(DISTINCT r.id) AS refs,
+                  count(DISTINCT r.id) FILTER (WHERE NOT EXISTS (SELECT 1 FROM reference_type x WHERE x.reference_id = r.id)) AS none,
+                  """ + ", ".join(f"count(DISTINCT t.reference_id) FILTER (WHERE t.type = '{t}') AS {t}" for t in TYPES) + """
+           FROM reference r JOIN brand b ON b.id = r.brand_id LEFT JOIN reference_type t ON t.reference_id = r.id
+           WHERE r.is_mens GROUP BY b.name ORDER BY b.name"""
+    ).fetchall()
+    print(f"  {'':<20}" + "".join(f"{t:>12}" for t in TYPES) + f"{'no type':>9}")
+    for r in trows:
+        print(f"  {r['name']:<20}" + "".join(f"{r[t]:>12}" for t in TYPES) + f"{r['none']:>9}")
     print("\nimages (variants with a front shot link / downloaded / failed):")
     for r in conn.execute(
         """SELECT b.name, count(f.variant_id) AS linked, count(f.path) AS files,
@@ -326,6 +340,16 @@ def cmd_unset(cfg, conn, args):
     rid = _rid(cfg, conn, args)
     review.set_override(conn, rid, args.attribute, None, None)
     print(review.show(conn, rid))
+
+
+def cmd_type(cfg, conn, args):
+    """Show a reference's types, or decide them by hand: dive (add), no-dress (keep off), --reset."""
+    rid = _rid(cfg, conn, args)
+    if args.changes or args.reset:
+        review.set_types(conn, rid, args.changes, args.note, args.reset)
+        resolve(conn, _cutoffs(cfg), [rid])
+    print(f"types of {args.ref}:")
+    print(review.show_types(conn, rid))
 
 
 def cmd_review(cfg, conn, args):
@@ -402,6 +426,11 @@ def main(argv=None) -> int:
     sp = add("unset", cmd_unset, "remove a manual value")
     sp.add_argument("ref")
     sp.add_argument("attribute")
+    sp = add("type", cmd_type, "show or set a reference's types: `type 126610LN`, `type 126610LN dive no-dress`")
+    sp.add_argument("ref")
+    sp.add_argument("changes", nargs="*", help="dive / chronograph / gmt / pilot / dress to add; no-<type> to keep one off")
+    sp.add_argument("--note", help="why (shown with the type)")
+    sp.add_argument("--reset", action="store_true", help="drop the manual decisions; rules only")
     sp = add("review", cmd_review, "fill in missing values or settle conflicts interactively")
     sp.add_argument("--mode", choices=["missing", "conflicts"], default="missing")
     sp.add_argument("--attributes", help="comma-separated, e.g. thickness_mm,lug_width_mm")

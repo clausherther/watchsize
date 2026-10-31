@@ -73,3 +73,11 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
   of image width. Patek's table and dome clocks (5 digits + M) aren't watches and are skipped.
 - Opaque backdrops (Cartier JPEGs) are gradients: modelled per row, left edge colour to right edge
   colour, in both calibrate.py and the page. Keep the two in step.
+
+## Watch types (Nov 2026)
+- `reference_type` (sql/008) is rebuilt by resolve from rules in src/watchsize/types.py plus
+  per-brand `type_families` / `not_type_families` in watchsize.toml; `reference_type_manual`
+  (`watchsize type REF dive no-dress`) always wins. The views have a `types` text[] column.
+- Fixed list: dive, chronograph, gmt, pilot, dress. "Dive" includes dive-styled watches (Black Bay,
+  Seamaster 300), not only ISO 6425 divers. Prefer adding a brand's collection to `type_families`
+  over widening the general rules; check `watchsize status` (types by brand) after a change.

@@ -38,9 +38,12 @@ def show(conn, rid: int) -> str:
         (rid,),
     ).fetchone()
     mens = {True: "men's", False: "not men's", None: "men's: unknown"}[r["is_mens"]]
+    types = conn.execute("SELECT string_agg(type, ', ' ORDER BY type) AS t FROM reference_type WHERE reference_id = %s",
+                         (rid,)).fetchone()["t"]
     lines = [
         f"{r['brand']} {r['ref']}  {r['title'] or ''}",
         f"  family: {r['family'] or '—'}   gender on site: {r['gender'] or '—'}   → {mens}",
+        f"  types: {types or '—'}   (why: watchsize type {r['ref']})",
         f"  variants: {r['variants'] or '—'}",
         f"  {r['url'] or ''}",
         "",
@@ -105,6 +108,31 @@ def set_override(conn, rid: int, attribute: str, value: str | None, note: str | 
         (num, text, note if value is not None else None, value is not None, rid, attribute),
     )
     conn.commit()
+
+
+def set_types(conn, rid: int, changes: list[str], note: str | None, reset: bool = False) -> None:
+    """Manual type decisions: "dive" adds a type, "no-dress" keeps a rule's type off; reset clears them."""
+    from .types import TYPES
+    if reset:
+        conn.execute("DELETE FROM reference_type_manual WHERE reference_id = %s", (rid,))
+    for c in changes:
+        t, has = (c[3:], False) if c.startswith("no-") else (c, True)
+        if t not in TYPES:
+            raise SystemExit(f"unknown type {t!r}; one of: {', '.join(TYPES)} (or no-<type> to keep one off)")
+        conn.execute(
+            """INSERT INTO reference_type_manual (reference_id, type, has, note) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (reference_id, type) DO UPDATE SET has = EXCLUDED.has, note = EXCLUDED.note, set_at = now()""",
+            (rid, t, has, note),
+        )
+    conn.commit()
+
+
+def show_types(conn, rid: int) -> str:
+    rows = conn.execute("SELECT type, source, reason FROM reference_type WHERE reference_id = %s ORDER BY type", (rid,)).fetchall()
+    off = conn.execute("SELECT type, note FROM reference_type_manual WHERE reference_id = %s AND NOT has", (rid,)).fetchall()
+    lines = [f"  {r['type']:<12} {r['source']:<7} {r['reason'] or ''}" for r in rows] or ["  (no type)"]
+    lines += [f"  {r['type']:<12} kept off by hand{': ' + r['note'] if r['note'] else ''}" for r in off]
+    return "\n".join(lines)
 
 
 def interactive(conn, brand_ids: list[int], mode: str, attributes: list[str] | None) -> None:

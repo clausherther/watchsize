@@ -29,7 +29,7 @@ def watches(conn) -> list[dict]:
         """SELECT s.variant_ref, s.brand, s.ref, coalesce(s.title, s.ref) AS title, s.family, s.is_mens,
                   s.case_diameter_mm::float AS d, s.case_width_mm::float AS w, s.case_length_mm::float AS l,
                   s.lug_to_lug_mm::float AS ltl, s.thickness_mm::float AS t, s.lug_width_mm::float AS lw,
-                  s.dial, s.strap_type, s.price::float AS price,
+                  s.dial, s.strap_type, s.price::float AS price, s.types,
                   f.path, f.width, f.height, f.axis_x, f.center_y, f.case_width_px, f.calibration, f.calibration_note
            FROM variant_spec s JOIN variant_front_image f ON f.variant_id = s.variant_id
            WHERE f.path IS NOT NULL AND f.case_width_px IS NOT NULL
@@ -39,7 +39,7 @@ def watches(conn) -> list[dict]:
     return [{
         "v": r["variant_ref"], "brand": r["brand"], "ref": r["ref"], "title": r["title"], "family": r["family"],
         "mens": r["is_mens"], "d": r["d"], "w": r["w"], "l": r["l"], "ltl": r["ltl"], "t": r["t"], "lw": r["lw"],
-        "dial": r["dial"], "strap": r["strap_type"], "price": r["price"],
+        "dial": r["dial"], "strap": r["strap_type"], "price": r["price"], "types": r["types"] or [],
         "img": "/images/" + r["path"], "iw": r["width"], "ih": r["height"],
         "ax": round(r["axis_x"], 1), "cy": round(r["center_y"], 1),
         "ppm": round(r["case_width_px"] / (r["d"] or r["w"]), 4),

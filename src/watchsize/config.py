@@ -22,6 +22,10 @@ class BrandConfig:
     # Collections classified as not men's whatever their size (Lady-Datejust, Cartier jewellery
     # watches). They are still fetched; this only affects is_mens.
     womens_families: list[str] = field(default_factory=list)
+    # Watch types by collection, e.g. {"dive": ["submariner", "sea-dweller"]} (see watchsize/types.py),
+    # and collections that don't get a type the other rules would give them.
+    type_families: dict[str, list[str]] = field(default_factory=dict)
+    not_type_families: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
