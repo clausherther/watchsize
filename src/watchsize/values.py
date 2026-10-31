@@ -97,14 +97,17 @@ def water_resistance_m(text: str | None) -> float | None:
 
 
 def frequency_vph(text: str | None) -> float | None:
-    """'28800' / '28,800 v.p.h' / "25'200 vibrations per hour" / '4 Hz' -> vibrations per hour."""
+    """'28800' / '28,800 v.p.h' / "25'200 vibrations per hour" / '4 Hz' / '28800 Vph (4 Hz)'
+    / '28,800 semi-oscillations/hour (4 Hz)' -> vibrations per hour."""
     if not text:
         return None
     t = re.sub(r"(\d)['’](\d{3})", r"\1\2", text)
     nums = numbers(t)
     if not nums:
         return None
-    v = nums[0] * (7200 if re.search(r"hz", t, re.I) else 1)
+    v = nums[0]
+    if v < 100 and re.search(r"hz", t, re.I):         # '4 Hz' alone; '28800 Vph (4 Hz)' is already vph
+        v *= 7200
     return v if 3600 <= v <= 72000 else None
 
 

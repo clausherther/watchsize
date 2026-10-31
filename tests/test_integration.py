@@ -202,14 +202,21 @@ def test_blocked_brand_is_skipped_others_continue(env):
 
 
 def test_daily_cap(env):
+    """The cap counts each brand's requests separately: Rolex at its cap doesn't stop Omega."""
     cfg, conn = env
     cfg.fetch["daily_page_cap"] = 3
     run_id = db.start_run(conn, "test", {})
     with FakeFetcher(cfg, conn, run_id, log=lambda m: None) as fx:
+        fx.for_brand("rolex")
         fx.get(R + "/api/sm/en-us/sitemap.xml", "sitemap")         # robots + sitemap = 2
         fx.get(R + "/en-us/watches/datejust/m126300-0001", "product")
         with pytest.raises(DailyCapReached):
             fx.get(R + "/en-us/watches/datejust/m278240-0001", "product")
+        fx.for_brand("omega")
+        assert fx.get(O + "/en-us/watches", "listing").outcome == "ok"
+    per_brand = {r["slug"]: r["n"] for r in conn.execute(
+        "SELECT b.slug, count(*) AS n FROM page_fetch f JOIN brand b ON b.id = f.brand_id GROUP BY b.slug")}
+    assert per_brand == {"rolex": 3, "omega": 2}                    # robots.txt counts too
 
 
 def test_parallel_one_worker_per_site(env):
@@ -259,13 +266,22 @@ def test_parallel_block_and_cap_are_per_brand(env):
     assert outcomes["omega"] == "blocked"
     assert {outcomes[b] for b in ("rolex", "tudor", "longines")} == {"done"}
 
-    cfg.fetch["daily_page_cap"] = conn.execute("SELECT count(*) AS n FROM page_fetch").fetchone()["n"]
+    # cap = what Rolex has used so far: Rolex stops, a brand that used less carries on
+    used = {r["slug"]: r["n"] for r in conn.execute(
+        "SELECT b.slug, count(*) AS n FROM page_fetch f JOIN brand b ON b.id = f.brand_id GROUP BY b.slug")}
+    assert set(used) == {"rolex", "omega", "tudor", "longines"}       # every request is attributed
+    cfg.fetch["daily_page_cap"] = used["rolex"]
     for b in cfg.brands:
         b.variants_per_reference = 2                                # create more work
-    run_id = db.start_run(conn, "test", {})
-    outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
-                                     do_discover=False, do_fetch=True, make_fetcher=FakeFetcher)
-    assert "daily_cap" in outcomes.values()
+    ROUTES[OMEGA_DIVER + "21030422003001"] = "omega_21030422003001.html"
+    try:
+        run_id = db.start_run(conn, "test", {})
+        outcomes = pipeline.run_parallel(cfg, cfg.brands, run_id, pipeline.Stats(), lambda m: None,
+                                         do_discover=False, do_fetch=True, make_fetcher=FakeFetcher)
+    finally:
+        del ROUTES[OMEGA_DIVER + "21030422003001"]
+    assert outcomes["rolex"] == "daily_cap"
+    assert used["longines"] < used["rolex"] and outcomes["longines"] == "done"
 
 
 def test_variants_prices_and_history(env):
@@ -409,10 +425,20 @@ def test_image_links_and_downloads(env, tmp_path):
     # failures wait until tomorrow; the daily cap counts attempts
     assert images.to_download(conn, ["rolex", "omega", "tudor"]) == []
     conn.execute("UPDATE variant_image SET attempted_at = now() - interval '2 days' WHERE path IS NULL")
-    cfg.images["daily_cap"] = 2                       # the rolex download still counts for today: 1 left
+    # the cap is per brand: omega has used up today's, tudor still has one left
+    conn.execute("""UPDATE variant_image SET attempted_at = now() WHERE url = 'https://img.omega.test/f.png'""")
+    conn.execute("""UPDATE variant_image SET attempted_at = now() - interval '2 days' WHERE url = 'https://img.omega.test/f.png?b'""")
+    conn.execute("UPDATE variant_image SET role = 'front', position = 0, path = NULL WHERE url = 'https://img.omega.test/f.png?b'")
+    conn.execute("UPDATE variant_image SET position = 1 WHERE url = 'https://img.omega.test/f.png'")
+    served["https://img.omega.test/f.png?b"] = (200, png, "image/png")
+    conn.commit()
+    cfg.images["daily_cap"] = 1
     with FakeDownloader(cfg, conn, log=lambda m: None) as dl:
-        counts = dl.run(images.to_download(conn, ["rolex", "omega", "tudor"]))
-    assert sum(sum(v for k, v in c.items() if k not in ("total", "stopped")) for c in counts.values()) == 1
+        rows = images.to_download(conn, ["rolex", "omega", "tudor"])
+        assert sorted(r["slug"] for r in rows) == ["omega", "tudor"]
+        counts = dl.run(rows)
+    assert counts["omega"] == {"total": 1, "capped": 1}                  # omega's one attempt today was its cap
+    assert counts["tudor"].get("missing") == 1                           # tudor's own budget still had room
 
 
 def test_calibrate_and_compare_page(env, tmp_path):

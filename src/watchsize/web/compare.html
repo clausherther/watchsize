@@ -148,7 +148,9 @@ const prefs = { pxmm: 7, outlineOf: "B", circles: true, theme: "system", sizeLo:
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("watchsize-compare") || "{}")); } catch (e) {}
 const savePrefs = () => { try { localStorage.setItem("watchsize-compare", JSON.stringify(prefs)); } catch (e) {} };
 
-const short = w => w.title.replace(/^(Rolex|TUDOR|Longines)\s+/i, "").split(/ watch| - |:/)[0];
+// titles often start with the brand ("TUDOR Black Bay", "Vacheron Constantin Overseas"); the brand is shown separately
+const short = w => w.title.replace(new RegExp("^" + w.brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), "")
+  .split(/ watch| - |:/)[0];
 const label = w => `${w.brand} · ${short(w)} · ${w.v}`;
 const size = w => w.d || w.w;
 const sizeOf = w => w.d ? `Ø ${w.d} mm` : `${w.w} × ${w.l} mm`;
@@ -299,14 +301,30 @@ function backdropDiff(px, ow, oh) {
   }
   return diff;
 }
+// Distance from the backdrop for photos that have one: opaque JPEGs (Cartier), and opaque studio
+// photos inside a transparent frame (IWC's older models). null for a plain transparent cut-out.
+function photoDiff(px, ow, oh) {
+  if (opaque(px)) return backdropDiff(px, ow, oh);
+  let solid = 0, x0 = ow, x1 = -1, y0 = oh, y1 = -1;
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+    if (px[(y * ow + x) * 4 + 3] < 128) continue;
+    solid++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (solid < 0.5 * ow * oh) return null;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, sub = new Uint8ClampedArray(bw * bh * 4);
+  for (let y = 0; y < bh; y++) sub.set(px.subarray(((y0 + y) * ow + x0) * 4, ((y0 + y) * ow + x1 + 1) * 4), y * bw * 4);
+  const d = backdropDiff(sub, bw, bh), diff = new Float32Array(ow * oh);
+  for (let y = 0; y < bh; y++) diff.set(d.subarray(y * bw, (y + 1) * bw), (y0 + y) * ow + x0);
+  return diff;
+}
 const cutouts = {};
-function source(im) {        // opaque JPEGs (Cartier): make the backdrop transparent, soft-edged
+function source(im) {        // photos with a backdrop: make it transparent, soft-edged
   if (!(im.src in cutouts)) {
     const [c, o, d] = pixels(im, im.naturalWidth, im.naturalHeight), px = d.data;
-    if (!opaque(px)) cutouts[im.src] = null;
+    const diff = photoDiff(px, im.naturalWidth, im.naturalHeight);
+    if (!diff) cutouts[im.src] = null;
     else {
-      const diff = backdropDiff(px, im.naturalWidth, im.naturalHeight);
-      for (let j = 0; j < diff.length; j++) px[j * 4 + 3] = Math.max(0, Math.min(255, (diff[j] - 6) * 9));
+      for (let j = 0; j < diff.length; j++) px[j * 4 + 3] = Math.min(px[j * 4 + 3], Math.max(0, Math.min(255, (diff[j] - 6) * 9)));
       o.putImageData(d, 0, 0); cutouts[im.src] = c;
     }
   }
@@ -351,9 +369,9 @@ function outline(w, cx, cy, S, color) {
   const p = place(w, cx, cy, S), dpr = window.devicePixelRatio || 1, key = `${w.v}|${S}|${dpr}|${color}`;
   if (!outlines[key]) {
     const ow = Math.ceil(p.w * dpr), oh = Math.ceil(p.h * dpr);
-    const [c, o, d] = pixels(im, ow, oh), px = d.data, op = opaque(px), diff = op ? backdropDiff(px, ow, oh) : null;
+    const [c, o, d] = pixels(im, ow, oh), px = d.data, diff = photoDiff(px, ow, oh);
     const m = new Uint8Array(ow * oh);
-    for (let j = 0; j < m.length; j++) m[j] = op ? diff[j] > 28 : px[j * 4 + 3] >= 128;
+    for (let j = 0; j < m.length; j++) m[j] = diff ? diff[j] > 28 : px[j * 4 + 3] >= 128;
     fillHoles(m, ow, oh);
     const out = o.createImageData(ow, oh), q = out.data, r = Math.max(2, Math.round(2 * dpr));
     const [cr, cg, cb] = color.replace("#", "").match(/\w\w/g).map(h => parseInt(h, 16));

@@ -68,3 +68,13 @@ def test_centre_with_lugs_as_wide_as_the_case():
     m = measure_case(watch_mask(im))
     assert m["center_y"] == pytest.approx(299.5, abs=3)
     assert m["case_width_px"] == pytest.approx(160, abs=3)
+
+
+def test_photo_with_backdrop_in_a_transparent_frame():
+    """IWC's older models: an opaque studio photo (light grey backdrop) inside a transparent frame."""
+    photo = watch(radius=90, opaque=True)                  # opaque, backdrop (241, 240, 236)
+    im = Image.new("RGBA", (440, 640))                     # transparent frame around it
+    im.paste(photo.convert("RGBA"), (20, 20))
+    m = measure_case(watch_mask(im))
+    assert m["case_width_px"] == pytest.approx(180, abs=3)
+    assert m["axis_x"] == pytest.approx(219.5, abs=1.5) and m["strap_ratio"] < STRAP_RATIO_DOUBTFUL

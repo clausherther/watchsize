@@ -4,7 +4,8 @@ Brands frame their photos differently (Rolex, JLC, Longines and Tudor shoot at o
 and Cartier fit each watch to the frame), so the case is measured in every photo:
 
   * the watch is the opaque part of the image (alpha >= 128, which leaves out soft drop shadows;
-    for opaque JPEGs, whatever differs from the backdrop colour in the corners);
+    for opaque JPEGs, and photos with their own backdrop inside a transparent frame, whatever
+    differs from the backdrop colour at the edges);
   * the strap or bracelet at both ends gives the symmetry axis;
   * the case half-width is axis to case edge, taken from each side's edge profile after a median
     filter over a run of rows (pushers and crown guards are narrow bumps; the round case isn't),
@@ -13,7 +14,7 @@ and Cartier fit each watch to the frame), so the case is measured in every photo
 
 Measurements are 'doubtful' when the strap is about as wide as the case (double-wrap straps: the
 edge found may be the strap's), when the photo is far from mirror-symmetric about the axis
-(bangles shot at an angle), or, for a brand that shoots at one scale, when the
+(bangles, or a watch shot at an angle: IWC's older models sometimes lead with one), or, for a brand that shoots at one scale, when the
 photo's scale is more than 8% off that of the brand's watches of about the same size (Tudor, for
 one, frames its small watches about 10% larger).
 """
@@ -32,15 +33,36 @@ FIXED_SCALE_TOLERANCE = 0.08      # ...and a photo more than 8% off that scale i
 VERTICAL_REACH = 1.1              # top/bottom symmetry over this many case radii from the centre
 SIMILAR_SIZE_MM = 4               # "that scale": the median of the brand's watches within ±4 mm (at least 5)
 STRAP_RATIO_DOUBTFUL = 0.95       # strap at least this wide relative to the case: doubtful
-SYMMETRY_DOUBTFUL = 0.5           # less mirror-symmetric than this: not a head-on watch (bangles)
+SYMMETRY_DOUBTFUL = 0.8           # less mirror-symmetric than this: not a head-on watch. Front views
+                                  # of every brand score >= 0.83; IWC's angled shots and bangles 0.2-0.65
+SYMMETRY_DOUBTFUL_OPAQUE = 0.5    # opaque JPEGs on gradient backdrops (Cartier) have rougher outlines
 
 
 def watch_mask(im: Image.Image) -> np.ndarray:
     """True where the watch is."""
+    return _mask(im)[0]
+
+
+def _mask(im: Image.Image) -> tuple[np.ndarray, bool]:
+    """(mask, opaque): opaque is True for a fully opaque image whose (gradient) backdrop had to be
+    removed, which gives a rougher outline."""
     a = np.asarray(im.convert("RGBA")).astype(np.int16)
-    if (a[..., 3] < 255).mean() > 0.05:                         # transparent background
-        return a[..., 3] >= 128
-    # opaque backdrop: often a gradient, so modelled per row from the left edge's colour to the right's
+    solid = a[..., 3] >= 128
+    if (a[..., 3] < 255).mean() <= 0.05:                        # opaque image (Cartier JPEGs)
+        return _off_backdrop(a), True
+    if solid.mean() < 0.5:                                      # transparent background
+        return solid, False
+    # a photo with its own backdrop inside a transparent frame (IWC's older models): the backdrop
+    # is the opaque rectangle's, removed as for an opaque image
+    rows, cols = np.where(solid.any(axis=1))[0], np.where(solid.any(axis=0))[0]
+    out = np.zeros(solid.shape, dtype=bool)
+    out[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1] = _off_backdrop(a[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1])
+    return out, False
+
+
+def _off_backdrop(a: np.ndarray) -> np.ndarray:
+    """Pixels that differ from the backdrop. Backdrops are often gradients, so the backdrop is
+    modelled per row from the left edge's colour to the right edge's."""
     e = max(1, a.shape[1] // 180)
     left = a[:, :e, :3].mean(axis=1)[:, None, :]
     right = a[:, -e:, :3].mean(axis=1)[:, None, :]
@@ -148,7 +170,11 @@ def _median_filter(a: np.ndarray, win: int) -> np.ndarray:
 
 def measure_file(path: Path) -> dict | None:
     with Image.open(path) as im:
-        return measure_case(watch_mask(im))
+        mask, opaque = _mask(im)
+    m = measure_case(mask)
+    if m:
+        m["opaque"] = opaque
+    return m
 
 
 def to_calibrate(conn, brand_slugs: list[str], redo: bool = False):
@@ -198,7 +224,7 @@ def calibrate(cfg: Config, conn, brand_slugs: list[str], redo: bool = False, log
                 status = "failed"
             elif m["strap_ratio"] >= STRAP_RATIO_DOUBTFUL:
                 status, note = "doubtful", f"strap as wide as the case ({m['strap_ratio']:.2f}); edge may be the strap's"
-            elif m["symmetry"] < SYMMETRY_DOUBTFUL:
+            elif m["symmetry"] < (SYMMETRY_DOUBTFUL_OPAQUE if m.get("opaque") else SYMMETRY_DOUBTFUL):
                 status, note = "doubtful", f"not a head-on, symmetric shot (symmetry {m['symmetry']:.2f})"
             else:
                 status = "ok"
@@ -215,16 +241,18 @@ def calibrate(cfg: Config, conn, brand_slugs: list[str], redo: bool = False, log
 
 def _check_brand_scale(conn, slug: str, log=print) -> None:
     """A brand that shoots everything at one scale: flag photos whose scale is far off it.
-    (Clears that flag again where a photo is back in line, e.g. after a corrected diameter.)"""
+    (Clears that flag again where a photo is back in line, e.g. after a corrected diameter.)
+    Scales are compared per 1000 px of image width, as a brand may serve the same shot at two
+    resolutions (Patek: 1920 and 3840 px wide)."""
     rows = conn.execute(
-        """SELECT f.image_id, f.px_per_mm, f.calibration, f.calibration_note,
+        """SELECT f.image_id, f.px_per_mm * 1000.0 / f.width AS scale, f.calibration, f.calibration_note,
                   coalesce(s.case_diameter_mm, s.case_width_mm)::float AS case_mm
            FROM variant_front_image f JOIN variant_spec s ON s.variant_id = f.variant_id
            JOIN brand b ON b.name = s.brand
-           WHERE b.slug = %s AND f.px_per_mm IS NOT NULL""",
+           WHERE b.slug = %s AND f.px_per_mm IS NOT NULL AND f.width > 0""",
         (slug,),
     ).fetchall()
-    scales = sorted(r["px_per_mm"] for r in rows)
+    scales = sorted(r["scale"] for r in rows)
     if len(scales) < 20:
         return
     med = statistics.median(scales)
@@ -234,11 +262,11 @@ def _check_brand_scale(conn, slug: str, log=print) -> None:
     for r in rows:
         if r["calibration_note"] and not r["calibration_note"].startswith("scale "):
             continue                                     # doubtful for another reason
-        near = [x["px_per_mm"] for x in rows if abs(x["case_mm"] - r["case_mm"]) <= SIMILAR_SIZE_MM]
+        near = [x["scale"] for x in rows if abs(x["case_mm"] - r["case_mm"]) <= SIMILAR_SIZE_MM]
         usual = statistics.median(near) if len(near) >= 5 else med
-        dev = r["px_per_mm"] / usual - 1
+        dev = r["scale"] / usual - 1
         if fixed and abs(dev) > FIXED_SCALE_TOLERANCE:
-            status, note = "doubtful", f"scale {dev:+.0%} off {usual:.2f} px/mm, usual for {slug} at this size"
+            status, note = "doubtful", f"scale {dev:+.0%} off what's usual for {slug} at this size"
             flagged += 1
         else:
             status, note = "ok", None
@@ -246,5 +274,5 @@ def _check_brand_scale(conn, slug: str, log=print) -> None:
             conn.execute("UPDATE variant_image SET calibration = %s, calibration_note = %s WHERE id = %s",
                          (status, note, r["image_id"]))
     conn.commit()
-    log(f"[{slug}] {'one scale' if fixed else 'scale varies per photo'}: median {med:.2f} px/mm"
+    log(f"[{slug}] {'one scale' if fixed else 'scale varies per photo'}: median {med:.2f} px/mm per 1000 px of image width"
         + (f", {flagged} far off it" if fixed else ""))

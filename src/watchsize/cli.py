@@ -54,12 +54,14 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
     every = float(cfg.fetch.get("progress_every_s", 30))
     try:
         cap = int(cfg.fetch.get("daily_page_cap", 600))
-        used = conn.execute(
-            "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
-        ).fetchone()["n"]
+        used = {r["slug"]: r["n"] for r in conn.execute(
+            """SELECT b.slug, count(f.id) AS n FROM brand b
+               LEFT JOIN page_fetch f ON f.brand_id = b.id AND f.fetched_at >= date_trunc('day', now())
+               GROUP BY b.slug""")}
         log(f"run {run_id}: {', '.join(b.slug for b in brands)} "
             f"({'in parallel, one worker per site' if parallel else 'one after another'}); "
-            f"{max(0, cap - used)} requests left in today's budget")
+            f"daily cap {cap} requests per brand, left today: "
+            + ", ".join(f"{b.slug} {max(0, cap - used.get(b.slug, 0))}" for b in brands))
         live = ui.use_live(getattr(args, "plain", False))
         progress = ui.LiveProgress(brands) if live else None
         try:
@@ -128,6 +130,7 @@ def cmd_probe(cfg, conn, args):
         fx.min_delay, fx.max_delay = 2, 4
         for b in _brands(cfg, args):
             src = sources.get(b.slug)
+            fx.for_brand(b.slug)
             try:
                 start = src.start_urls()[0]
                 page = fx.get(start, "sitemap" if start.endswith(".xml") else "listing")
@@ -203,7 +206,7 @@ def cmd_images(cfg, conn, args):
     finally:
         db.finish_run(conn, run_id, reason, counts)
     for slug, c in counts.items():
-        log(f"[{slug}] " + ", ".join(f"{k} {v}" for k, v in c.items() if k != "stopped"))
+        log(f"[{slug}] " + ", ".join(f"{k} {v}" for k, v in c.items() if k not in ("stopped", "capped")))
     if any(c.get("ok") for c in counts.values()):
         log("calibrating the new front shots...")
         for slug, c in calibrate.calibrate(cfg, conn, slugs, log=log).items():
@@ -287,9 +290,12 @@ def cmd_status(cfg, conn, args):
     ):
         print(f"  {r['name']:<17} {r['linked']:>4}/{r['variants']:<4} {r['files']:>5} {r['failed']:>5}")
     today = conn.execute(
-        "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
-    ).fetchone()["n"]
-    print(f"\nrequests today: {today}")
+        """SELECT b.slug, count(*) AS n FROM page_fetch f JOIN brand b ON b.id = f.brand_id
+           WHERE f.fetched_at >= date_trunc('day', now()) GROUP BY b.slug ORDER BY b.slug"""
+    ).fetchall()
+    cap = int(cfg.fetch.get("daily_page_cap", 600))
+    print(f"\nrequests today (cap {cap} per brand): "
+          + (", ".join(f"{r['slug']} {r['n']}" for r in today) or "none"))
     print("recent runs:")
     for r in conn.execute("SELECT * FROM scrape_run ORDER BY id DESC LIMIT 5"):
         print(f"  #{r['id']} {r['command']:<9} {r['started_at']:%Y-%m-%d %H:%M}  {r['stop_reason'] or 'running?'}")

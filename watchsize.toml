@@ -19,7 +19,7 @@ min_delay_s = 4                  # jittered delay between requests (never less t
 max_delay_s = 6
 long_pause_every = 100            # every ~N requests take a longer break
 long_pause_s = [10, 30]
-daily_page_cap = 1600             # hard cap on requests per calendar day, all brands combined (shared by the workers)
+daily_page_cap = 3200             # hard cap on requests per calendar day, per brand
 respect_robots = false            # skip any URL the site's robots.txt disallows
 
 [images]
@@ -28,7 +28,7 @@ respect_robots = false            # skip any URL the site's robots.txt disallows
 # respect_robots come from [fetch]. The images are the brands' material: personal use only.
 min_delay_s = 3                  # jittered delay between requests to the same image server
 max_delay_s = 5
-daily_cap = 1000                 # download attempts per calendar day, all brands combined
+daily_cap = 1000                 # download attempts per calendar day, per brand
 
 [brand_defaults]
 # Applies to every [[brand]] block below; a setting inside a brand block wins.
@@ -75,7 +75,7 @@ womens_families = ["rendez-vous"]   # JLC's women's line
 [[brand]]
 slug = "breitling"
 name = "Breitling"
-enabled = false                  # Cloudflare challenge ("Just a moment...") from this Mac; nothing gets past it
+# Was blocked by a Cloudflare challenge until Nov 2026; answers plain requests again.
 mens_min_diameter_mm = 36
 
 [[brand]]
@@ -84,6 +84,30 @@ name = "Cartier"
 mens_min_diameter_mm = 36
 mens_min_length_mm = 33
 womens_families = ["jewellery", "jewelry"]   # jewellery watches would otherwise pass the size rule
+
+[[brand]]
+slug = "grandseiko"
+name = "Grand Seiko"
+mens_min_diameter_mm = 36
+
+[[brand]]
+slug = "iwc"
+name = "IWC"
+mens_min_diameter_mm = 36
+
+[[brand]]
+slug = "vacheron"
+name = "Vacheron Constantin"
+mens_min_diameter_mm = 36
+mens_min_length_mm = 33
+womens_families = ["egerie"]        # Vacheron's women's line
+
+[[brand]]
+slug = "patek"
+name = "Patek Philippe"
+mens_min_diameter_mm = 36
+mens_min_length_mm = 33
+womens_families = ["twenty4"]       # Twenty~4, Patek's women's line
 
 # TAG Heuer: product pages are behind an Akamai bot-manager challenge. Left out on purpose.
 # Blancpain: its site sits behind Akamai, which returns "Access Denied" to automated

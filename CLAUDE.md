@@ -16,8 +16,9 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
 ## Rules agreed with Claus
 - **No bot-protection evasion of any kind**: no browser automation, no TLS or browser fingerprint
   spoofing, no CAPTCHA solving, no fake browser user agent. If a site blocks (Cloudflare/Akamai
-  challenge, 403/429/503), that brand stops. Blancpain and TAG Heuer (Akamai) and Breitling
-  (Cloudflare, `enabled = false`) are out for that reason. Chrono24 was dropped for the same reason.
+  challenge, 403/429/503), that brand stops. Blancpain and TAG Heuer (Akamai) are out for that
+  reason; Breitling was too until Nov 2026 (Cloudflare), then answered plain requests again.
+  Chrono24 was dropped for the same reason.
 - User agent stays `watchsize/0.2 (personal research project)`.
 - `watchsize.toml` `[fetch]` settings (delays, pauses, daily cap, respect_robots) are Claus's
   choices. Don't change them unless he asks.
@@ -25,6 +26,9 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
 - Every model is fetched (men's and women's). Men's is only a label (`is_mens`, set in resolve.py):
   brand gender label → `womens_families` → diameter ≥ 36 mm / rectangular length ≥ 33 mm.
 - Lug width and other unpublished values: nullable, filled manually (`watchsize set` / `review`).
+- Brands (Nov 2026): Rolex, Omega, Tudor, Longines, JLC, Cartier, Breitling, Grand Seiko, IWC,
+  Vacheron Constantin, Patek Philippe. Breitling's robots.txt reserves AI training (Content-Signal);
+  this personal spec database isn't that.
 
 ## Conventions
 - Schema changes go in a new numbered `sql/NNN_*.sql` file. Never edit applied migrations.
@@ -62,5 +66,10 @@ covers usage, the schema, and the reasons behind each brand's setup. Read it fir
   on flared/straight-sided cases (Omega 300M was 1.4 mm off). Checked against the dark-bezel midpoint
   on ~2,000 photos: median 0.1–0.25 mm. The left/right search skips the crown zone (±0.65 radii),
   or Daytona pushers pull the axis.
+- IWC's older models: opaque studio photos inside a transparent frame, sometimes an angled or
+  lifestyle shot first. The framed backdrop is removed like an opaque one; non-head-on shots are
+  caught by symmetry < 0.8 (0.5 only for fully opaque JPEGs, whose outlines are rougher).
+- Patek serves the same shot at 1920 and 3840 px: the brand-scale check compares px/mm per 1000 px
+  of image width. Patek's table and dome clocks (5 digits + M) aren't watches and are skipped.
 - Opaque backdrops (Cartier JPEGs) are gradients: modelled per row, left edge colour to right edge
   colour, in both calibrate.py and the page. Keep the two in step.

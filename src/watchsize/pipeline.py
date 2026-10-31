@@ -315,6 +315,7 @@ def run_brands(cfg: Config, conn, fx: Fetcher, brands: list[BrandConfig], stats:
     """Run each brand in turn. A block on one site stops that brand only. Returns blocked brands."""
     blocked = []
     for b in brands:
+        fx.for_brand(b.slug)                     # the daily cap is per brand
         try:
             if do_discover:
                 discover(cfg, conn, fx, b, stats, log, progress=progress)
@@ -332,7 +333,7 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
                  make_fetcher=None, connect=None, progress_every_s: float = 30,
                  progress: Progress | None = None) -> dict[str, str]:
     """One worker per brand, each with its own HTTP session, DB connection and pacing, so every
-    site still sees one request at a time. The daily cap is shared (it is counted in the DB).
+    site still sees one request at a time. The daily cap is per brand (counted in the DB).
     Returns {brand: outcome} where outcome is 'done', 'blocked', 'daily_cap', 'stopped' or 'error: ...'."""
     from . import db as _db
     from .fetch import make_fetcher as _mf

@@ -110,9 +110,13 @@ class ImageDownloader:
         self.client.close()
 
     # -------------------------------------------------------------- budget, pacing, robots
-    def attempts_today(self) -> int:
+    def attempts_today(self, slug: str) -> int:
+        """Download attempts today for one brand (the daily cap is per brand)."""
         return self.conn.execute(
-            "SELECT count(*) AS n FROM variant_image WHERE attempted_at >= date_trunc('day', now())"
+            """SELECT count(*) AS n FROM variant_image i JOIN variant v ON v.id = i.variant_id
+               JOIN brand b ON b.id = v.brand_id
+               WHERE b.slug = %s AND i.attempted_at >= date_trunc('day', now())""",
+            (slug,),
         ).fetchone()["n"]
 
     def _wait_for(self, host: str) -> None:
@@ -196,8 +200,8 @@ class ImageDownloader:
 
     # -------------------------------------------------------------- a run
     def run(self, rows, limit: int | None = None) -> dict[str, dict[str, int]]:
-        """Download in turn across brands (each brand's server paced on its own) until done,
-        the daily cap is reached, or every brand has stopped. Returns counts per brand."""
+        """Download in turn across brands (each brand's server paced on its own) until every brand
+        is done, has reached its daily cap, or has stopped. Returns counts per brand."""
         queues: dict[str, deque] = {}
         for r in rows:
             q = queues.setdefault(r["slug"], deque())
@@ -205,20 +209,23 @@ class ImageDownloader:
                 q.append(r)
         counts = {slug: {"total": len(q)} for slug, q in queues.items()}
         errors_in_a_row = dict.fromkeys(queues, 0)
-        left = self.daily_cap - self.attempts_today()
+        left = {slug: self.daily_cap - self.attempts_today(slug) for slug in queues}
         self.log(f"{sum(len(q) for q in queues.values())} front shots to download "
                  f"({', '.join(f'{s} {len(q)}' for s, q in queues.items()) or 'none'}); "
-                 f"{max(0, left)} downloads left in today's budget")
+                 f"daily cap {self.daily_cap} per brand, left today: "
+                 + (", ".join(f"{s} {max(0, n)}" for s, n in left.items()) or "-"))
         n = 0
         while queues:
             for slug in list(queues):
-                if left <= 0:
-                    self.log(f"daily cap of {self.daily_cap} downloads reached. Run again tomorrow to continue.")
-                    return counts
+                if left[slug] <= 0:
+                    self.log(f"[{slug}] daily cap of {self.daily_cap} downloads reached; run again tomorrow to continue.")
+                    counts[slug]["capped"] = 1
+                    del queues[slug]
+                    continue
                 q = queues[slug]
                 row = q.popleft()
                 outcome = self.download(row)
-                left -= 1
+                left[slug] -= 1
                 n += 1
                 c = counts[slug]
                 c[outcome] = c.get(outcome, 0) + 1

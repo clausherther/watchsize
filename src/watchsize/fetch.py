@@ -3,7 +3,7 @@
 Safety rails (none are optional):
   * robots.txt is read per site and honoured (disallowed URLs are skipped, Crawl-delay respected)
   * jittered delay between every request, plus a longer break every N requests
-  * a hard daily request cap across all runs (counted in page_fetch)
+  * a hard daily request cap per brand, across all runs (counted in page_fetch)
   * a 403/429/503 or a bot-protection page raises Blocked; the caller stops that brand.
     We never try to get around a block.
 """
@@ -92,7 +92,8 @@ class Fetcher:
         self.max_delay = float(f.get("max_delay_s", 8))
         self.long_every = int(f.get("long_pause_every", 50))
         self.long_pause = tuple(f.get("long_pause_s", [30, 90]))
-        self.daily_cap = int(f.get("daily_page_cap", 600))
+        self.daily_cap = int(f.get("daily_page_cap", 600))      # per brand
+        self.brand_id: int | None = None       # whose budget requests count against (for_brand)
         self.respect_robots = bool(f.get("respect_robots", True))
         self.count = 0
         self._last = 0.0
@@ -118,9 +119,17 @@ class Fetcher:
         self._close()
 
     # -------------------------------------------------------------- budget/pacing
+    def for_brand(self, slug: str) -> "Fetcher":
+        """Count the following requests against this brand's daily cap (and record them as its)."""
+        self.brand_id = self.conn.execute("SELECT id FROM brand WHERE slug = %s", (slug,)).fetchone()["id"]
+        return self
+
     def fetched_today(self) -> int:
+        """Requests today for this fetcher's brand (all brands if none was set)."""
         return self.conn.execute(
-            "SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())"
+            """SELECT count(*) AS n FROM page_fetch WHERE fetched_at >= date_trunc('day', now())
+                 AND (%(b)s::int IS NULL OR brand_id = %(b)s)""",
+            {"b": self.brand_id},
         ).fetchone()["n"]
 
     def remaining_today(self) -> int:
@@ -128,7 +137,7 @@ class Fetcher:
 
     def _check_budget(self) -> None:
         if self.fetched_today() >= self.daily_cap:
-            raise DailyCapReached(f"daily cap of {self.daily_cap} requests reached")
+            raise DailyCapReached(f"daily cap of {self.daily_cap} requests for this brand reached")
 
     def _pace(self, min_delay: float) -> None:
         if not self._last:
@@ -174,9 +183,9 @@ class Fetcher:
     def _record(self, kind, url, final_url, status, outcome, html) -> int:
         cache_path = cache_write(self.cfg.cache_dir, kind, url, html) if html else None
         fid = self.conn.execute(
-            """INSERT INTO page_fetch (run_id, kind, url, final_url, http_status, outcome, bytes, cache_path)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-            (self.run_id, kind, url, final_url, status, outcome,
+            """INSERT INTO page_fetch (run_id, brand_id, kind, url, final_url, http_status, outcome, bytes, cache_path)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (self.run_id, self.brand_id, kind, url, final_url, status, outcome,
              len(html) if html is not None else None, cache_path),
         ).fetchone()["id"]
         self.conn.commit()

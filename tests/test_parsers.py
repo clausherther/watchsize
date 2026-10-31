@@ -28,6 +28,8 @@ def specs(p):
     (V.water_resistance_m, "10 ATM", 100),
     (V.power_reserve_h, "Approximately 70 hours", 70), (V.power_reserve_h, "55 hours", 55),
     (V.power_reserve_h, "power reserve up to 72 hours", 72), (V.power_reserve_h, "3 days", 72),
+    (V.frequency_vph, "28800 Vph (4 Hz)", 28800), (V.frequency_vph, "28,800 semi-oscillations/hour (4 Hz)", 28800),
+    (V.frequency_vph, "28800 V.P.H. (4 Hz)", 28800), (V.frequency_vph, "4 Hz", 28800),
     (V.caliber, "3235, Manufacture Rolex", "3235"), (V.caliber, "Omega 8800", "8800"),
     (V.caliber, "Manufacture Calibre MT5813 (COSC)", "MT5813"), (V.weight_g, "194 g", 194),
 ])

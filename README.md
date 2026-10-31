@@ -27,13 +27,17 @@ Stored in the `watchsize` schema of the `projects` Postgres database.
 | Tudor | tudorwatch.com (sitemap + collection pages) | diameter, thickness, lug width | diameter ≥ 36 mm |
 | Longines | longines.com (sitemap) | diameter, thickness, lug-to-lug, lug width, weight | Longines' label if set, else ≥ 36 mm |
 | Jaeger-LeCoultre | jaeger-lecoultre.com (US sitemap, includes discontinued) | diameter or width × length (Reverso: length = lug-to-lug), thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
-| Breitling | breitling.com (US sitemap) — **disabled**, see below | diameter, thickness, lug width | ≥ 36 mm |
+| Breitling | breitling.com (US sitemap) | diameter, thickness, lug width | ≥ 36 mm |
 | Cartier | cartier.com (UK sitemap; no US one) | diameter or width × length, thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
+| Grand Seiko | grand-seiko.com (US sitemap) | diameter, thickness, lug-to-lug, lug width (band width), weight | ≥ 36 mm |
+| IWC | iwc.com (US sitemap, includes past collections) | diameter, thickness (height), lug width (strap width) | ≥ 36 mm |
+| Vacheron Constantin | vacheron-constantin.com (US sitemap) | diameter, thickness | ≥ 36 mm; Égérie is women's |
+| Patek Philippe | patek.com (sitemap; pocket watches left out) | diameter or width × length, thickness | ≥ 36 mm, or length ≥ 33 mm; Twenty~4 is women's |
 
 Rectangular cases (Reverso, Santos, Tank) have no diameter; they get `case_width_mm` and
 `case_length_mm` instead, and count as men's by length (`mens_min_length_mm`, 33 by default).
-JLC also lists discontinued ("out of collection") references; they're kept, with
-`discontinued = true` in the views.
+JLC and IWC also list discontinued references (JLC's "out of collection", IWC's past collections);
+they're kept, with `discontinued = true` in the views.
 
 What each brand publishes beyond dimensions:
 
@@ -45,11 +49,16 @@ What each brand publishes beyond dimensions:
 | Longines | yes | type, material, quick-change | type | frequency, certification, functions, crown (some), case back (some), dial |
 | Jaeger-LeCoultre | yes | material, quick-change | type, buckle width | frequency, jewels, functions, dial; **lug width** from the strap tab |
 | Cartier | no (UK pages show £) | type, material (from the description) | type | case back, functions, dial |
+| Breitling | yes | type, material | type, buckle width | frequency, jewels, functions, crown, case back, bezel, dial |
+| Grand Seiko | no (the US site shows none) | (rarely) | type | jewels, crystal, case back, functions |
+| IWC | yes (current models) | type, material | buckle width | frequency, jewels, crown, case back, dial colour |
+| Vacheron Constantin | no (none on the US pages) | type, material, quick-change | type | frequency, jewels, functions, case back, certification, dial |
+| Patek Philippe | yes (US suggested retail, before tax) | type, material | type | frequency, jewels, functions, crown, case back, Patek Philippe Seal, dial |
 
 **Not included:** Blancpain (Akamai "Access Denied" to automated requests, even a normal
-browser on its watch finder), TAG Heuer (Akamai bot challenge on product pages) and
-**Breitling** (Cloudflare "Just a moment..." challenge on every request from your Mac; the
-parser is still there, `enabled = false` in `watchsize.toml`).
+browser on its watch finder) and TAG Heuer (Akamai bot challenge on product pages).
+Breitling was out for the same reason (a Cloudflare challenge) until Nov 2026, when its site
+answered plain requests again.
 
 ## Setup (once)
 
@@ -87,8 +96,9 @@ what you get automatically when output isn't a terminal (e.g. the launchd job): 
 summary every `progress_every_s` seconds (30 by default).
 
 With `variants_per_reference = 0` (every variant, the setting in `[brand_defaults]`) a full
-fetch is roughly 3,000–3,500 product pages; at the `daily_page_cap` it takes a few days of
-`watchsize update`, each run continuing where the last stopped. Pages already fetched aren't
+fetch is a few hundred to about 1,500 product pages per brand; `daily_page_cap` limits each brand's
+requests per day separately, and if one brand reaches it, `watchsize update` the next day continues
+where it stopped. Pages already fetched aren't
 fetched again. To try one brand first: `watchsize update --brand omega --limit 20`.
 
 ## Upgrading an existing database
@@ -168,6 +178,10 @@ JOIN watchsize.variant v ON v.id = p.variant_id WHERE v.variant_ref = '126300-00
   | Jaeger-LeCoultre | Q4142520 | Q4142520 (each reference is its own) |
   | Breitling | AB0137211B1P1 | AB0137211 (dial and strap codes dropped) |
   | Cartier | W2SA0033 | W2SA0033 (each reference is its own) |
+  | Grand Seiko | SBGA465G | SBGA465 (the G is the global version; each reference is its own) |
+  | IWC | IW371620 | IW3716 (dial and strap digits dropped) |
+  | Vacheron Constantin | 4520V/210A-B483 | 4520V/210A (strap/bracelet version dropped) |
+  | Patek Philippe | 5167A-001, 4962/200R-010 | 5167A, 4962/200R (version number dropped) |
 
 * **Fetching** takes every variant page (`variants_per_reference = 0`), or N per reference if
   you set a number (1 = dimensions only, the quickest). If a page is gone, the next variant is
@@ -205,7 +219,7 @@ the brand's own `label`. Links ask for about 1200 px wherever the image server t
 `data/images/<brand>/<variant>.<ext>`, recording path, size, width/height and SHA-256 on the row.
 Same manners as page fetching (our own user agent, a 403/429/503 or a page instead of an image
 stops that brand for the run), with its own `[images]` settings: a 3–5 s delay per image server
-and a daily cap of 1,000 downloads, separate from the page budget. The brands' image servers are
+and a daily cap of 1,000 downloads per brand, separate from the page budget. The brands' image servers are
 different hosts, so they're visited in turn; a full run of ~3,000 front shots takes a few days at
 that cap. A failed download is tried again the next day. `--mens` for men's only, `--limit N` per brand.
 
@@ -245,7 +259,8 @@ crown and pushers), which keeps flared lugs from pulling it off the dial's centr
 rectangular cases) = px per mm. Rolex, JLC, Longines and Tudor turn out to shoot every watch at one
 scale (Rolex 9.44 px/mm, all 1,468 within ±5%), which confirms the measuring; Omega and Cartier fit
 each watch to the frame. A measurement is **doubtful** when the strap is as wide as the case
-(double-wrap straps), the shot isn't mirror-symmetric (Cartier's Reflection bangles), or a one-scale
+(double-wrap straps), the shot isn't mirror-symmetric (Cartier's Reflection bangles; IWC's older
+models, whose galleries sometimes start with an angled or lifestyle shot), or a one-scale
 brand's photo is more than 8% off its watches of similar size. The page marks those. Watches without
 a published case size can't be calibrated (mostly Cartier jewellery and some JLC). After correcting
 a diameter, `watchsize calibrate --redo`.
@@ -273,7 +288,7 @@ a diameter, `watchsize calibrate --redo`.
 * With `respect_robots = true` (the default) robots.txt is read for every site: disallowed URLs
   are skipped and any Crawl-delay is respected (Rolex asks for 2 s, below the `min_delay_s` anyway).
 * Per site: one request at a time with a jittered delay between requests and a longer break
-  every so often; a daily cap across all brands (all in `[fetch]` in `watchsize.toml`).
+  every so often; a daily cap per brand (all in `[fetch]` in `watchsize.toml`).
 * Requests identify as `watchsize/0.2 (personal research project)`; change `user_agent` if
   you want to add a contact address.
 * If a site answers 403/429/503 or a bot-protection page, that brand stops for the run and the

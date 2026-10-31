@@ -13,15 +13,18 @@ Dimensions: Diameter, Thickness, Lug width (in-between lug). No lug-to-lug, no g
 """
 from __future__ import annotations
 
+import json
 import re
 
 from bs4 import BeautifulSoup
 
 from .. import norm
 from .. import values as V
-from .base import Listing, Product, ProductLink, Source, fill_strap, put_num, put_text
+from .base import Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.breitling.com"
+# Shop images: www-breitling.eu.saleor.cloud/media/thumbnails/products/<ref>-<kind>_<hash>_thumbnail_<1024|2048>.webp
+_IMAGE_ROLES = {"soldier": "front", "back": "back", "three-quarter": "side", "lumes": "detail", "rolled-up": "other"}
 _PRODUCT = re.compile(r"^https://www\.breitling\.com/us-en/watches/([a-z0-9-]+)/([a-z0-9-]+)/([A-Z0-9]{9,16})/?$")
 
 
@@ -101,5 +104,28 @@ class Breitling(Source):
         title = None
         if soup.title and soup.title.string:
             title = V.clean(soup.title.string.split("|")[0].replace(f" - {link.variant_ref}", ""))
+        price = None
+        for s in soup.find_all("script", type="application/ld+json"):
+            try:
+                d = json.loads(s.string or "")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(d, dict) and d.get("@type") == "Product":
+                offers = d.get("offers") or []
+                for o in offers if isinstance(offers, list) else [offers]:
+                    if isinstance(o, dict) and o.get("price") and o.get("priceCurrency") == "USD":
+                        price = (float(o["price"]), "USD")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=None, specs=specs, variant_specs=vspecs)
+                       family=link.family, gender=None, specs=specs, variant_specs=vspecs, price=price)
+
+    def parse_images(self, url, html):
+        link = self.link_for(url)
+        if not link:
+            return []
+        html = html.replace("\\u002F", "/").replace("\\/", "/")
+        found: dict[str, str] = {}
+        for m in re.finditer(r"https://www-breitling\.eu\.saleor\.cloud/media/thumbnails/products/"
+                             + re.escape(link.variant_ref.lower()) + r"-([a-z-]+)_[0-9a-f]{8}_thumbnail_1024\.webp", html, re.I):
+            found.setdefault(m.group(1).lower(), m.group(0))
+        order = [k for k in _IMAGE_ROLES if k in found] + [k for k in found if k not in _IMAGE_ROLES]
+        return ordered_images([Image(found[k], _IMAGE_ROLES.get(k, "other"), k) for k in order])
