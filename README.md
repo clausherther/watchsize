@@ -225,7 +225,9 @@ with its file.
 `watchsize compare` opens a local page (http://127.0.0.1:8765, this machine only) that draws two
 watches at true scale from their front shots:
 
-* **Split**: the left half of A joined to the right half of B along the symmetry axis.
+* **Split**: the left half of A joined to the right half of B along the symmetry axis. Where a
+  photo's centre is slightly off, ▲ / ▼ on the right edge (or the ↑ ↓ keys; Shift for 0.5 mm) nudge
+  B up or down in 0.1 mm steps. The nudge is remembered for that watch, in the browser.
 * **Side by side**: case centres on one line, over a 5 mm grid, with the diameters marked.
 * **Outline**: one watch as the photo, the other as a traced outline over it.
 
