@@ -28,6 +28,7 @@ _PRODUCT = re.compile(r"^https://www\.grand-seiko\.com/us-en/collections/(s[a-z]
 class GrandSeiko(Source):
     slug = "grandseiko"
     name = "Grand Seiko"
+    candidate = re.compile(r"grand-seiko\.com/us-en/collections/s[a-z]{3}\d", re.I)
 
     def start_urls(self):
         return [BASE + "/vendor/sitemap?xml=us-enGrandSeikoSitemap1.xml"]

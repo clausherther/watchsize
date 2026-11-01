@@ -2,6 +2,10 @@
 
 Discovery: /en-us/sitemap/products.xml lists every product page,
   https://www.longines.com/en-us/p/watch-longines-<name>-l3-809-4-93-9   (ref L3.809.4.93.9)
+Newer collections drop the "longines-" (watch-hydroconquest-…, watch-conquest-…, watch-the-longines-master-
+collection-…); the family is the first word of the name after those prefixes.
+La Grande Classique references can end in a letter (L4.209.1.90.E). Pages without an L-reference
+are straps (strap-…) or heritage archive pieces (watch-longines-conquest-deluxe-1964-9021-12548630): skipped.
 We group variants on the first three parts (L3.809.4 = model, case); the last two are dial and strap.
 Product page: the page embeds the product record as JSON (in the document tagged
 ProductPageAdditionalDocument for the page's url_key), e.g.
@@ -24,13 +28,25 @@ from .. import values as V
 from .base import IMAGE_WIDTH, Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.longines.com"
-_PRODUCT = re.compile(r"^https://www\.longines\.com/en-us/p/watch-longines-([a-z0-9-]+?)-(l\d)-(\d{3})-(\d)-(\d{2})-(\d)/?$", re.I)
+_PRODUCT = re.compile(r"^https://www\.longines\.com/en-us/p/watch-([a-z0-9-]+?)-(l\d)-(\d{3})-(\d)-(\d{2})-([0-9a-z])/?$", re.I)
+_NAME_PREFIXES = ("the-longines-", "longines-")
+_FAMILY_ALIASES = {"master": "master-collection", "la": "la-grande-classique", "ultra": "ultra-chron"}
+_MANUAL = re.compile(r'"digital_user_manual":\{(?:"\w+":(?:"(?:[^"\\]|\\.)*"|null|true|false|-?\d+),?)*\},?')
 _GENDER = {"male": "men", "female": "women", "unisex": "unisex"}
 _IMAGE_KINDS = [                                    # (kind after the reference, role, label)
     (r"[0-9a-f]{6}-hero", "front", "hero"),
     (r"detailed-view-\d+x\d+-(\d+)-[0-9a-f]{6}", "other", "detailed-view-{}"),
     (r"nightmode-image-[0-9a-f]{6}", "detail", "nightmode"),
 ]
+
+
+def _family(name: str) -> str:
+    for prefix in _NAME_PREFIXES:
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    first = name.split("-")[0]
+    return _FAMILY_ALIASES.get(first, first)
 
 
 def _field(rec: str, name: str) -> str | None:
@@ -56,6 +72,8 @@ def _option_label(html: str, code: str, value: str | None, key: str = "label") -
 class Longines(Source):
     slug = "longines"
     name = "Longines"
+    candidate = re.compile(r"longines\.com/en-us/p/watch-")
+    not_watches = re.compile(r"-\d{4,}$")       # heritage archive pieces end in an item number, not an L-reference
 
     def start_urls(self):
         return [BASE + "/en-us/sitemap/products.xml"]
@@ -65,8 +83,8 @@ class Longines(Source):
         if not m:
             return None
         name, a, b, c, d, e = m.groups()
-        ref = f"{a.upper()}.{b}.{c}.{d}.{e}"
-        family = name.split("-")[0] if name else None
+        ref = f"{a.upper()}.{b}.{c}.{d}.{e.upper()}"
+        family = _family(name)
         return ProductLink(url=url.rstrip("/"), variant_ref=ref, case_ref=ref[:8], family=family)
 
     def parse_listing(self, url, body):
@@ -88,7 +106,10 @@ class Longines(Source):
         if i < 0:
             return None
         nxt = html.find("ProductPage", i + len(marker))
-        rec = html[i: nxt if nxt > 0 else i + 20000]
+        rec = html[i: nxt if nxt > 0 else len(html)]
+        # Since Oct 2026 some records start with a ~50 KB calibre-manual JSON string; drop it so the
+        # spec fields after it are within reach.
+        rec = _MANUAL.sub("", rec, count=1)[:20000]
         if '"case_dimension"' not in rec:
             return None
         f = lambda n: _field(rec, n)
@@ -104,17 +125,23 @@ class Longines(Source):
         put_text(specs, "caliber", cal, cal)
         mat = _option_label(html, "case_material", f("case_material"))
         put_text(specs, "case_material", mat, mat)
-        m = re.search(r"power reserve[^.<\"]{0,30}?(\d{2,3})\s*hours", htmllib.unescape(html), re.I)
+        # The movement's own description ("...beating at 25'200 vibrations per hour, with a power reserve up
+        # to 72 hours"). The page also lists every such description as a filter option, so searching the
+        # whole page picks up other movements' figures (quartz watches got 25'200 vph).
+        mvt = _option_label(html, "mvt_fct_calibre", f("mvt_fct_calibre")) or ""
+        m = re.search(r"power reserve[^.<\"]{0,30}?(\d{2,3})\s*hours", mvt, re.I)
         put_num(specs, "power_reserve_h", V.power_reserve_h(m.group(0)) if m else None, m.group(0) if m else None)
 
         text = htmllib.unescape(html)
-        fn = _option_label(html, "mvt_fct_functions", f("mvt_fct_functions"))
+        # the chronograph is its own field ("Chronograph mechanism: central 60 seconds hand, ..."), not in functions
+        fn = "; ".join(filter(None, [_option_label(html, "mvt_fct_functions", f("mvt_fct_functions")),
+                                     _option_label(html, "mvt_fct_chrono_fct", f("mvt_fct_chrono_fct"))])) or None
         put_text(specs, "functions", norm.functions(fn), fn)
         cb = _option_label(html, "case_case_back", f("case_case_back"))
         put_text(specs, "case_back", norm.case_back(cb), cb)
         mv = _option_label(html, "mvt_fct_type", f("mvt_fct_type"))
         put_text(specs, "movement", mv, mv)
-        m = re.search(r"\d{2}[\'’,. ]?\d{3}\s*vibrations per hour", text, re.I)
+        m = re.search(r"\d{2}[\'’,. ]?\d{3}\s*vibrations per hour", mvt, re.I)
         put_num(specs, "frequency_vph", V.frequency_vph(m.group(0)) if m else None, m.group(0) if m else None)
         m = re.search(r"[^.<\">]{0,40}\bcrown\b[^.<\"]{0,20}", text, re.I)    # description: "Screw-in crown, ..."
         put_text(specs, "crown", norm.crown(m.group(0)) if m else None, m.group(0).strip() if m else None)

@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import calibrate, db, images, pipeline, review, sources, ui
+from . import audit, calibrate, db, images, pipeline, review, sources, ui
 from .config import load_config
 from .fetch import Blocked, make_fetcher
 from .resolve import resolve
@@ -53,6 +53,7 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
     limit = getattr(args, "limit", None)
     parallel = not getattr(args, "sequential", False) and cfg.fetch.get("parallel_brands", True)
     reason, code = "done", 0
+    outcomes: dict = {}
     every = float(cfg.fetch.get("progress_every_s", 30))
     try:
         cap = int(cfg.fetch.get("daily_page_cap", 600))
@@ -99,6 +100,10 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
         db.finish_run(conn, run_id, reason, stats.counts)
     log("resolving...")
     log(f"resolved: {resolve(conn, _cutoffs(cfg))}")
+    if do_discover and reason != "interrupted":
+        audits = audit.run_audit(cfg, conn, [b.slug for b in brands if outcomes.get(b.slug) == "done"], log)
+        if any(a.warnings for a in audits):
+            log("discovery audit: some sites may have changed; `watchsize audit --brand X --all` lists every link")
     log(f"stats: {stats.counts}")
     log(f"run ended: {reason}")
     log(f"log: {log.path}")
@@ -171,6 +176,16 @@ def cmd_discover(cfg, conn, args):
 
 def cmd_fetch(cfg, conn, args):
     return _network_run(cfg, conn, "fetch", args, do_discover=False, do_fetch=True)
+
+
+def cmd_audit(cfg, conn, args):
+    """Discovery audit from the cache and the run history (no network)."""
+    audits = audit.run_audit(cfg, conn, [b.slug for b in _brands(cfg, args)])
+    if args.all:
+        for a in audits:
+            for u in a.unmatched:
+                print(f"  [{a.slug}] {u}")
+    return 1 if any(a.warnings for a in audits) else 0
 
 
 def cmd_update(cfg, conn, args):
@@ -394,6 +409,8 @@ def main(argv=None) -> int:
     sp = add("init", cmd_init, "create/upgrade the watchsize schema and sync brands from watchsize.toml")
     sp.add_argument("--reset", action="store_true", help="drop the watchsize schema first (asks to confirm)")
     add("probe", cmd_probe, "a few requests per brand to check each site answers and parses")
+    sp = add("audit", cmd_audit, "check the latest discovery for signs a site changed (offline)")
+    sp.add_argument("--all", action="store_true", help="list every unmatched link, not just examples")
     sp = add("discover", cmd_discover, "list every product page from sitemaps / catalog pages")
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")

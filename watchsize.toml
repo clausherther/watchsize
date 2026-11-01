@@ -73,7 +73,7 @@ type_families = { dive = ["/black-bay/", "/black-bay-54/", "/black-bay-58/", "/b
 slug = "longines"
 name = "Longines"
 mens_min_diameter_mm = 36
-type_families = { dive = ["legend-diver", "hydroconquest"], pilot = ["spirit", "pilot"] }
+type_families = { dive = ["legend-diver", "hydroconquest"], pilot = ["spirit", "pilot", "avigation"] }
 
 [[brand]]
 slug = "jlc"

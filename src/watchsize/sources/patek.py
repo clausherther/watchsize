@@ -38,6 +38,8 @@ _ROLES = (("SDT", "front"), ("DOS", "back"), ("PRO_3H", "side"), ("DET_", "detai
 class Patek(Source):
     slug = "patek"
     name = "Patek Philippe"
+    candidate = re.compile(r"patek\.com/(en/)?collection/[a-z0-9-]+/\d{4}", re.I)
+    not_watches = re.compile(r"/collection/(pocket-watches|movements)/|/\d{5}m-", re.I)        # 27000M etc.: clocks
 
     def start_urls(self):
         return [BASE + "/sitemap.xml"]

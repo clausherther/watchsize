@@ -3,7 +3,10 @@
 Discovery: /us-en/sitemap.xml lists every watch page, current and discontinued,
   https://www.jaeger-lecoultre.com/us-en/watches/<family>/[<line>/]<slug>-q<reference>
 (robots.txt disallows */*.html; watch pages don't end in .html.)
+  or .../<line>/q<reference> (no slug), or /watches/<slug>-q<reference> (no family folder). References can have letters inside: Q39334M5, Q905T470.
 Each JLC reference (Q4142520, Q397846J) is its own case-level reference.
+"Collectibles" (/watches/collectibles/...-qve85301, qv020101) are restored vintage pieces, not current
+references; their codes start with a letter, which the pattern skips.
 
 Product page:
   #product-accordion-tab-feature: <div data-tooltip-key=...><h3>Case</h3></div><div>lines</div>
@@ -19,6 +22,7 @@ Images: img.jaeger-lecoultre.com/<size preset>/[o-dpr-2/]<40 hex>.jpg; the page'
 """
 from __future__ import annotations
 
+import html as htmllib
 import re
 
 from bs4 import BeautifulSoup
@@ -29,7 +33,7 @@ from .base import Image, Listing, Product, ProductLink, Source, fill_strap, orde
 
 BASE = "https://www.jaeger-lecoultre.com"
 _PRODUCT = re.compile(
-    r"^https://www\.jaeger-lecoultre\.com/us-en/watches/([a-z0-9-]+)/(?:[a-z0-9-]+/)*[a-z0-9-]+-q(\d{6,7}[a-z]?)/?$",
+    r"^https://www\.jaeger-lecoultre\.com/us-en/watches/(?:([a-z0-9-]+)/(?:[a-z0-9-]+/)*)?([^/]*-)?q(\d[0-9a-z]{5,7})/?$",
     re.I,
 )
 
@@ -61,6 +65,8 @@ def _pairs(container) -> dict[str, str]:
 class JaegerLeCoultre(Source):
     slug = "jlc"
     name = "Jaeger-LeCoultre"
+    candidate = re.compile(r"jaeger-lecoultre\.com/us-en/watches/.*q[0-9a-z]{5,8}$", re.I)
+    not_watches = re.compile(r"/watches/collectibles/")                      # restored vintage pieces
 
     def start_urls(self):
         return [BASE + "/us-en/sitemap.xml"]
@@ -69,13 +75,15 @@ class JaegerLeCoultre(Source):
         m = _PRODUCT.match(url)
         if not m:
             return None
-        ref = "Q" + m.group(2).upper()
-        return ProductLink(url=url.rstrip("/"), variant_ref=ref, case_ref=ref, family=m.group(1).lower())
+        family, slug, code = m.groups()
+        ref = "Q" + code.upper()
+        family = family or (slug or "").split("-")[0] or None     # a few pages sit right under /watches/
+        return ProductLink(url=url.rstrip("/"), variant_ref=ref, case_ref=ref, family=family and family.lower())
 
     def parse_listing(self, url, body):
         out = Listing()
         for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body):
-            if link := self.link_for(loc):
+            if link := self.link_for(htmllib.unescape(loc)):
                 out.products.append(link)
         return out
 

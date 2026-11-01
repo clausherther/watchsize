@@ -206,7 +206,8 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
     src = sources.get(b.slug)
     b_id = brand_id(conn, b.slug)
     queue, seen = deque(src.start_urls()), set()
-    new = total = 0
+    new = 0
+    links: set[str] = set()          # distinct product pages (catalog pages overlap)
     progress.set(b.slug, "discovery")
     if not progress.live:
         log(f"[{b.slug}] discovering product pages...")
@@ -220,7 +221,7 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
             continue
         listing = src.parse_listing(page.final_url or url, page.html)
         for link in listing.products:
-            total += 1
+            links.add(link.url)
             new += upsert_link(conn, b_id, link, b)
         for nxt in listing.pages:
             if nxt not in seen:
@@ -228,8 +229,9 @@ def discover(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats, log=p
         conn.commit()
         stats.inc(f"{b.slug}_listing_pages")
         progress.step(b.slug)
-    log(f"[{b.slug}] discovery: {len(seen)} listing pages, {total} product links, {new} new")
+    log(f"[{b.slug}] discovery: {len(seen)} listing pages, {len(links)} product links, {new} new")
     stats.inc(f"{b.slug}_new_variants", new)
+    stats.inc(f"{b.slug}_product_links", len(links))          # for the discovery audit
 
 
 def variants_to_fetch(conn, b_id: int, per_ref: int, refresh_days: int = 0):

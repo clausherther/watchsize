@@ -35,6 +35,7 @@ _IMAGE_ROLES = {
 class Rolex(Source):
     slug = "rolex"
     name = "Rolex"
+    candidate = re.compile(r"rolex\.com/en-us/watches/[a-z0-9-]+/m\d", re.I)
 
     def start_urls(self):
         return [BASE + "/api/sm/en-us/sitemap.xml"]

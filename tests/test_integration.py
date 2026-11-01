@@ -36,7 +36,7 @@ ROUTES = {
     T + "/en/watch-family/daring-watches/m79360n-0024": "tudor_m79360n-0024.html",
     T + "/en/watches/tudor-northflag/m9140g1a0u-0001": "tudor_m9140g1a0u-0001.html",
     T + "/en/watches/clair-de-rose/m35200-0001": "tudor_m35200-0001.html",
-    L + "/en-us/sitemap/products.xml": "longines_sitemap.xml",
+    L + "/en-us/sitemap/products.xml": "longines_sitemap_e2e.xml",       # the three-watch sitemap
     L + "/en-us/p/watch-longines-spirit-pilot-l3-809-4-93-9": "longines_l3-809-4-93-9.html",
     L + "/en-us/p/watch-longines-dolcevita-l5-255-4-71-6": "longines_l5-255-4-71-6.html",
 }

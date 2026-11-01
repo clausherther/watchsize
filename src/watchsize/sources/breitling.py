@@ -31,6 +31,7 @@ _PRODUCT = re.compile(r"^https://www\.breitling\.com/us-en/watches/([a-z0-9-]+)/
 class Breitling(Source):
     slug = "breitling"
     name = "Breitling"
+    candidate = re.compile(r"breitling\.com/us-en/watches/[a-z0-9-]+/[a-z0-9-]+/[A-Z0-9]{8,}$")
 
     def start_urls(self):
         return [BASE + "/us-en/sitemap.xml"]

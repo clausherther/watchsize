@@ -38,6 +38,7 @@ _HREF = re.compile(r'href="((?:https://www\.tudorwatch\.com)?/en/(?:watches|watc
 class Tudor(Source):
     slug = "tudor"
     name = "Tudor"
+    candidate = re.compile(r"tudorwatch\.com/en/(watches|watch-family)/[a-z0-9-]+/m[0-9a-z]", re.I)
 
     def start_urls(self):
         return [BASE + "/sitemap_en.xml"]

@@ -1,6 +1,7 @@
 """What every brand source provides. Sources only parse; they never touch the network or DB."""
 from __future__ import annotations
 
+import html as htmllib
 import re
 from dataclasses import dataclass, field
 
@@ -83,9 +84,17 @@ def cloudinary_by_kind(html: str, pattern: str) -> dict[str, str]:
     return out
 
 
+_LINKS = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>|href=\"([^\"#?]+)\"")
+
+
 class Source:
     slug: str = ""
     name: str = ""
+    # For the discovery audit: a loose pattern for URLs that look like a watch page, and the ones
+    # among them known not to be (archive pieces, collectibles). A URL that matches `candidate`,
+    # isn't skipped and isn't accepted by link_for means the site changed its URLs.
+    candidate: re.Pattern | None = None
+    not_watches: re.Pattern | None = None
 
     def start_urls(self) -> list[str]:
         """Sitemaps / catalog pages where discovery begins."""
@@ -97,6 +106,21 @@ class Source:
     def link_for(self, url: str) -> ProductLink | None:
         """Recognise a product URL and derive its refs; None if not a product page."""
         raise NotImplementedError
+
+    def unmatched(self, url: str, body: str) -> set[str]:
+        """Links on a listing page that look like watch pages but that discovery would skip."""
+        if self.candidate is None:
+            return set()
+        base = re.match(r"https?://[^/]+", url)
+        out = set()
+        for loc, href in _LINKS.findall(body):
+            u = htmllib.unescape(loc or href)
+            if u.startswith("/") and base:
+                u = base.group(0) + u
+            if (self.candidate.search(u) and not (self.not_watches and self.not_watches.search(u))
+                    and self.link_for(u) is None):
+                out.add(u.rstrip("/"))
+        return out
 
     def parse_product(self, url: str, html: str) -> Product | None:
         raise NotImplementedError

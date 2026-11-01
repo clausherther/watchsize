@@ -36,6 +36,7 @@ _PRODUCT = re.compile(r"^https://www\.cartier\.com/en-gb/watches/collections/([a
 class Cartier(Source):
     slug = "cartier"
     name = "Cartier"
+    candidate = re.compile(r"cartier\.com/en-gb/watches/.*-CR[A-Z0-9]+$")
 
     def start_urls(self):
         return [BASE + "/en-gb.sitemap.xml"]

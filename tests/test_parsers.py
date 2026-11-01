@@ -89,6 +89,27 @@ def test_omega_listing():
     assert len(p2.products) == 1 and p2.pages == []          # no link to p=3
 
 
+def test_omega_listing_nextjs():
+    """Since Oct 2026: relative product links, endless scroll; the page count is in the query state.
+    The server renders two pages at most, so bigger catalogs are split with their own filters."""
+    src = SOURCES["omega"]
+    cat_url = "https://www.omegawatches.com/en-us/watches/seamaster/diver-300-m/catalog"
+    body = read("omega_catalog_next_p2.html")
+    p2 = src.parse_listing(cat_url + "?p=2", body)
+    assert [l.variant_ref for l in p2.products] == ["210.30.42.20.03.004", "210.30.42.20.01.023"]
+    assert p2.products[0].url.startswith("https://www.omegawatches.com/en-us/watch-omega-seamaster-")
+    assert p2.pages == []                                       # ?p=3 would repeat ?p=2
+    # 65 watches, total_pages 3: page 2, plus one part per case material (all 42 mm, so no diameter
+    # filter; top-level options only, Gold's Sedna/Moonshine children are inside Gold)
+    p1 = src.parse_listing(cat_url, body)
+    part = cat_url + "?filter_watch_watchcase="
+    assert p1.pages == [cat_url + "?p=2"] + [part + v for v in ("4593", "4592", "4595", "4590", "4591", "4596", "4594")]
+    steel = src.parse_listing(part + "4590", body)              # a part is paged and split further the same way
+    assert steel.pages[0] == part + "4590&p=2" and len(steel.pages) == 1     # material is already applied
+    small = body.replace('"total_pages":3', '"total_pages":2')
+    assert src.parse_listing(cat_url, small).pages == [cat_url + "?p=2"]
+
+
 def test_omega_product():
     url = "https://www.omegawatches.com/en-us/watch-omega-seamaster-diver-300m-co-axial-master-chronometer-42-mm-21030422001001"
     p = SOURCES["omega"].parse_product(url, read("omega_21030422001001.html"))
@@ -99,6 +120,15 @@ def test_omega_product():
     assert s["power_reserve_h"] == 55 and s["caliber"] == "8800" and s["movement"] == "Self winding"
     assert s["case_material"] == "Steel"
 
+
+
+def test_longines_chronograph_and_movement():
+    """The chronograph is its own field; vph and power reserve come from the watch's own movement option."""
+    p = SOURCES["longines"].parse_product(
+        "https://www.longines.com/en-us/p/watch-conquest-chronograph-l3-835-4-98-9", read("longines_l3-835-4-98-9.html"))
+    s = specs(p)
+    assert s["functions"] == "chronograph, small seconds"
+    assert s["frequency_vph"] == 28800 and s["power_reserve_h"] == 59 and s["case_diameter_mm"] == 42
 
 # ------------------------------------------------------------------ Tudor
 
@@ -129,8 +159,13 @@ def test_tudor_product():
 
 def test_longines_sitemap():
     links = SOURCES["longines"].parse_listing("x", read("longines_sitemap.xml")).products
-    assert [l.variant_ref for l in links] == ["L3.809.4.93.9", "L3.809.4.93.6", "L5.255.4.71.6"]
-    assert {l.case_ref for l in links} == {"L3.809.4", "L5.255.4"}
+    assert [(l.variant_ref, l.family) for l in links] == [
+        ("L3.809.4.93.9", "spirit"), ("L3.809.4.93.6", "spirit"), ("L5.255.4.71.6", "dolcevita"),
+        ("L3.369.4.87.6", "hydroconquest"),                   # newer collections drop "longines-"
+        ("L2.128.5.87.7", "master-collection"), ("L4.908.4.51.6", "la-grande-classique"),
+        ("L4.209.1.90.E", "la-grande-classique")]             # a letter at the end
+    assert {l.case_ref for l in links} == {"L3.809.4", "L5.255.4", "L3.369.4", "L2.128.5", "L4.908.4", "L4.209.1"}
+    # straps and heritage archive pieces (no L-reference) are skipped
 
 
 def test_longines_product():
@@ -169,7 +204,13 @@ def test_akamai_challenge_detected_even_with_200():
 
 def test_jlc_sitemap():
     links = SOURCES["jlc"].parse_listing("x", read("jlc_sitemap.xml")).products
-    assert [(l.variant_ref, l.family) for l in links] == [("Q4142520", "master-control"), ("Q397846J", "reverso")]
+    assert [(l.variant_ref, l.family) for l in links] == [
+        ("Q4142520", "master-control"), ("Q397846J", "reverso"),
+        ("Q905T470", "polaris"),                              # letters inside the reference
+        ("Q5242461", "master-grande-tradition"),              # reference as the whole last segment
+        ("Q36665P2", "rendez-vous"),                          # &amp; in the sitemap; collectibles skipped
+        ("Q39434E1", "hybris")]                               # no family folder
+    assert links[-2].url.endswith("/rendez-vous-jewellery-night-&-day-q36665p2")
 
 
 def test_jlc_round():
@@ -238,3 +279,20 @@ def test_cartier_rectangular_and_round():
     assert ballon.title == "Ballon Bleu de Cartier watch, 42 mm WGBB0049"
     assert b["case_diameter_mm"] == 42.1 and b["thickness_mm"] == 13 and b["power_reserve_h"] == 40
     assert b["case_material"] == "Rose gold" and "case_length_mm" not in b
+
+
+# ------------------------------------------------------------------ discovery audit
+
+def test_unmatched_flags_new_url_shapes():
+    """Links that look like watch pages but that link_for rejects; known non-watches are skipped."""
+    lg = SOURCES["longines"]
+    body = read("longines_sitemap.xml")
+    assert lg.unmatched("https://www.longines.com/en-us/sitemap/products.xml", body) == set()   # archive skipped
+    changed = body.replace("watch-hydroconquest-l3-369-4-87-6", "watch-hydroconquest-L3369487")
+    assert lg.unmatched("x", changed) == {"https://www.longines.com/en-us/p/watch-hydroconquest-L3369487"}
+    assert SOURCES["jlc"].unmatched("x", read("jlc_sitemap.xml")) == set()                    # collectibles skipped
+    om = SOURCES["omega"]
+    cat = "https://www.omegawatches.com/en-us/watches/seamaster/diver-300-m/catalog?p=2"
+    assert om.unmatched(cat, read("omega_catalog_next_p2.html")) == set()
+    odd = read("omega_catalog_next_p2.html").replace("-21030422003004", "-2103042200300")   # 13 digits
+    assert len(om.unmatched(cat, odd)) == 1                                                  # relative link resolved

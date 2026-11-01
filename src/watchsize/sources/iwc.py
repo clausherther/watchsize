@@ -30,6 +30,7 @@ _HASH = re.compile(r"img\.iwc\.com/[a-z0-9-]+/(?:o-dpr-2/)?([0-9a-f]{40})\.jpg")
 class IWC(Source):
     slug = "iwc"
     name = "IWC"
+    candidate = re.compile(r"iwc\.com/us-en/(watches|past-collections)/[a-z0-9-]+/iw[0-9a-z]", re.I)
 
     def start_urls(self):
         return [BASE + "/us-en/sitemap.xml"]

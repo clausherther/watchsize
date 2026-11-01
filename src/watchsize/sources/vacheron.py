@@ -32,6 +32,7 @@ _DAM = re.compile(r"(/dam/rcq/vac/[^\s\"'?,]+?\.(?:png|jpe?g))\.transform\.[a-z0
 class Vacheron(Source):
     slug = "vacheron"
     name = "Vacheron Constantin"
+    candidate = re.compile(r"vacheron-constantin\.com/us/en/collections/[a-z0-9-]+/[0-9a-z]{4,6}-[^/]+\.html$", re.I)
 
     def start_urls(self):
         return [BASE + "/us/en.sitemap.xml"]

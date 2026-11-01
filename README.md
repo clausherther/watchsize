@@ -114,24 +114,27 @@ clasp, dial and prices for every page already fetched.
    pages fetched / pending / skipped / problems; coverage per attribute; how recent runs ended.
    If a run hit the daily cap (`pending` > 0, outcome `daily_cap`), run `watchsize update` again
    tomorrow; it continues where it stopped.
-2. **Look into problems** (`problems` > 0). `gone` = the page no longer exists; normal, the next
+2. **Read the discovery audit** at the end of the run's log (`[brand] audit: ...` lines; `watchsize
+   audit` repeats it offline). A `WARNING` means a site probably changed in a way that makes
+   discovery miss watches. See *Discovery audit* below.
+3. **Look into problems** (`problems` > 0). `gone` = the page no longer exists; normal, the next
    variant of that reference is used. `error` = a page didn't parse, usually because the site
    changed its layout; the log names the URL. Fix the brand's parser in `src/watchsize/sources/`,
    then `watchsize reparse` re-reads the cached pages without fetching anything.
-3. **Spot-check references you know:** `watchsize show 126300`, `watchsize show 210.30.42.20.01.001`.
-4. **Settle conflicts** (rare with one page per reference): `watchsize review --mode conflicts`.
-5. **Fill in what brands don't publish**, mostly Rolex thickness / lug-to-lug / lug width and
+4. **Spot-check references you know:** `watchsize show 126300`, `watchsize show 210.30.42.20.01.001`.
+5. **Settle conflicts** (rare with one page per reference): `watchsize review --mode conflicts`.
+6. **Fill in what brands don't publish**, mostly Rolex thickness / lug-to-lug / lug width and
    Tudor lug-to-lug: `watchsize review --attributes thickness_mm,lug_to_lug_mm,lug_width_mm`
    walks through the men's references missing them. Values you enter (with an optional source
    note) are manual values that later runs never overwrite. One-off: `watchsize set 124060
    thickness_mm 12.7 --note "..."`.
-6. **Check the men's boundary:** references with no diameter can't be classified:
+7. **Check the men's boundary:** references with no diameter can't be classified:
    ```sql
    SELECT brand, ref, title FROM watchsize.reference_spec WHERE is_mens IS NULL;
    ```
    To move the cutoff, change `mens_min_diameter_mm` in `watchsize.toml` and run `watchsize resolve`
    (no re-fetch).
-7. **Use the data:** query `watchsize.mens_spec` (per reference) or `watchsize.mens_variant_spec`
+8. **Use the data:** query `watchsize.mens_spec` (per reference) or `watchsize.mens_variant_spec`
    (per variant, with bracelet, clasp, dial and price), or `watchsize export --out mens.csv`
    / `watchsize export --variants --out variants.csv`.
 
@@ -312,11 +315,41 @@ brand's photo is more than 8% off its watches of similar size. The page marks th
 a published case size can't be calibrated (mostly Cartier jewellery and some JLC). After correcting
 a diameter, `watchsize calibrate --redo`.
 
+### Discovery audit
+
+Discovery only keeps URLs that match each brand's product-URL pattern, so when a site renames its
+URLs or changes how its listing pages link to watches, the new watches are silently skipped. That
+happened in Oct 2026: Longines' newer collections dropped "longines-" from their URLs
+(`watch-hydroconquest-l3-...`, about 480 pages missed), JLC added references with letters inside
+(`Q905T470`), and Omega's new site switched to relative links (0 product links for three weeks)
+and renders only the first 48 watches of a catalog (bigger ones are now split with the catalog's
+own size, movement and material filters).
+Parsing breaks too: Longines started embedding a large calibre-manual JSON ahead of the specs.
+Those show up as `could not parse` lines and `<brand>_parse_errors` in the run stats.
+Every `update` now ends with an audit per brand, from the cached listing pages and the run
+history (no extra requests):
+
+- **links**: product links found, against the most found by the previous 5 runs. Zero, or under 80%,
+  is a warning.
+- **unmatched**: links on the listing pages that look like watch pages (the source's loose
+  `candidate` pattern) but that the product pattern rejects, minus known non-watches
+  (`not_watches`: Longines archive pieces, JLC collectibles, Patek table clocks). Any is a warning.
+- **no longer listed**: fetched watches that the latest discovery didn't list. A few are
+  discontinued models; more than 10% is a warning.
+- **unparsed**: product pages fetched in the run that the parser couldn't read. More than 10% (and
+  at least 3) is a warning. Unparsed pages are marked `error` and not fetched again, so this only
+  counts new failures. A few are normal: JLC's high-complication showcase pages publish no case size.
+
+`watchsize audit --brand longines --all` lists every unmatched link. If they are watches, widen
+the source's product pattern (and add the URL to its sitemap fixture); if not, add them to
+`not_watches`. `watchsize audit` exits 1 when there are warnings.
+
 ## Everyday commands
 
 | command | what it does |
 |---|---|
 | `watchsize update` | discover new watches, fetch them, resolve. What the scheduled job runs |
+| `watchsize audit` | did a site change so that discovery misses watches? (offline; `--all` lists the links) |
 | `watchsize status` | references, pages fetched/pending/skipped, coverage per attribute, recent runs |
 | `watchsize show 126300` | everything for one reference |
 | `watchsize review` | walk through men's references with missing values and type them in (e.g. Rolex thickness); `--attributes thickness_mm,lug_width_mm` to focus |
@@ -357,7 +390,8 @@ launchctl load ~/Library/LaunchAgents/com.watchsize.update.plist
 ## Adding a brand
 
 Add a parser in `src/watchsize/sources/` (see `base.py`: start URLs, listing parser,
-product-URL recogniser, product parser, image links), register it in `sources/__init__.py`, add a
+product-URL recogniser, product parser, image links, and the audit's `candidate` / `not_watches`
+patterns), register it in `sources/__init__.py`, add a
 `[[brand]]` block to `watchsize.toml`, run `watchsize init`, and add a fixture + test.
 
 ## Schema (watchsize)
