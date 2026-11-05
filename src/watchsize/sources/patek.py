@@ -1,6 +1,9 @@
 """patek.com
 
-Discovery: /sitemap.xml lists every product page (English at the root, other languages under /zh, /fr, /ja),
+Discovery: /sitemap.xml is a sitemap index (since Nov 2026) pointing to one sitemap per language
+  (sitemap_en-us.xml, sitemap_fr-fr.xml, ...) plus image sitemaps; only the English one is followed.
+  Before that it was a single sitemap of every page, English at the root, other languages under /zh,
+  /fr, /ja; both layouts are handled. Product URLs, with or without an English prefix (/en, /en-us):
   https://www.patek.com/collection/<family>/5167a-001          (ref 5167A-001; case-level 5167A)
   https://www.patek.com/collection/<family>/4962-200r-010      (ref 4962/200R-010; case-level 4962/200R)
 Pocket watches and movements (their own sections) and table clocks (27000M-001) are left out.
@@ -28,7 +31,7 @@ from .. import values as V
 from .base import Image, Listing, Product, ProductLink, Source, fill_strap, ordered_images, put_num, put_text
 
 BASE = "https://www.patek.com"
-_PRODUCT = re.compile(r"^https://www\.patek\.com/(?:en/)?collection/([a-z0-9-]+)/(\d{4,5}[a-z]{0,2}(?:-\d{1,4}[a-z]{0,3})?-\d{3})/?$", re.I)
+_PRODUCT = re.compile(r"^https://www\.patek\.com/(?:en(?:-[a-z]{2})?/)?collection/([a-z0-9-]+)/(\d{4,5}[a-z]{0,2}(?:-\d{1,4}[a-z]{0,3})?-\d{3})/?$", re.I)
 _NOT_WRISTWATCHES = ("pocket-watches", "movements")
 _IMG = re.compile(r"(https://patek-res\.cloudinary\.com/dfsmedia/[0-9a-f]+)/(\d+)-(\d+)")
 # alt-text kind -> role, by prefix: "SDT", "SDT_BRAC1" (first strap option), "SDT_ORIGINAL_2", "DOS_BRAC1"...
@@ -38,7 +41,7 @@ _ROLES = (("SDT", "front"), ("DOS", "back"), ("PRO_3H", "side"), ("DET_", "detai
 class Patek(Source):
     slug = "patek"
     name = "Patek Philippe"
-    candidate = re.compile(r"patek\.com/(en/)?collection/[a-z0-9-]+/\d{4}", re.I)
+    candidate = re.compile(r"patek\.com/(en(-[a-z]{2})?/)?collection/[a-z0-9-]+/\d{4}", re.I)
     not_watches = re.compile(r"/collection/(pocket-watches|movements)/|/\d{5}m-", re.I)        # 27000M etc.: clocks
 
     def start_urls(self):
@@ -58,7 +61,12 @@ class Patek(Source):
 
     def parse_listing(self, url, body):
         out = Listing()
-        for loc in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body):
+        locs = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", body)
+        if "<sitemapindex" in body[:2000]:
+            # one sitemap per language plus image sitemaps: follow the English page sitemap(s)
+            out.pages = [x for x in locs if re.search(r"/sitemap[_-]en(?:[-_][a-z]{2,4})?\.xml$", x, re.I)]
+            return out
+        for loc in locs:
             if link := self.link_for(loc):
                 out.products.append(link)
         return out

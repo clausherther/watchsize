@@ -127,3 +127,33 @@ def test_breitling_price_and_images():
     assert [(i.role, i.label) for i in images] == [("front", "soldier"), ("back", "back"), ("side", "three-quarter"),
                                                    ("detail", "lumes"), ("other", "rolled-up")]
     assert images[0].url.endswith("-soldier_9e0cb4a2_thumbnail_1024.webp")
+
+
+def test_patek_sitemap_index_and_language_sitemap():
+    """Since Nov 2026 /sitemap.xml is an index of per-language sitemaps (layout from the live index)."""
+    pp = SOURCES["patek"]
+    index = """<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<sitemap><loc>https://www.patek.com/sitemap_en-us.xml</loc><lastmod>2026-11-05T13:45:03.642Z</lastmod></sitemap>
+<sitemap><loc>https://www.patek.com/sitemap_fr-fr.xml</loc></sitemap>
+<sitemap><loc>https://www.patek.com/sitemap_images_en-us.xml</loc></sitemap>
+<sitemap><loc>https://www.patek.com/sitemap_images_fr-fr.xml</loc></sitemap>
+</sitemapindex>"""
+    out = pp.parse_listing("https://www.patek.com/sitemap.xml", index)
+    assert out.pages == ["https://www.patek.com/sitemap_en-us.xml"] and out.products == []
+
+    # the English sitemap: product URLs with or without an English prefix all land on one canonical link
+    en = """<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://www.patek.com/en-us/collection/aquanaut/5167a-001</loc></url>
+<url><loc>https://www.patek.com/en/collection/nautilus/5811-1g-001</loc></url>
+<url><loc>https://www.patek.com/collection/gondolo/7041r-001</loc></url>
+<url><loc>https://www.patek.com/en-us/collection/nautilus</loc></url>
+<url><loc>https://www.patek.com/en-us/collection/pocket-watches/980j-011</loc></url>
+<url><loc>https://www.patek.com/fr-fr/collection/aquanaut/5167a-001</loc></url>
+</urlset>"""
+    links = pp.parse_listing("https://www.patek.com/sitemap_en-us.xml", en).products
+    assert [(l.variant_ref, l.url) for l in links] == [
+        ("5167A-001", "https://www.patek.com/collection/aquanaut/5167a-001"),
+        ("5811/1G-001", "https://www.patek.com/collection/nautilus/5811-1g-001"),
+        ("7041R-001", "https://www.patek.com/collection/gondolo/7041r-001"),
+    ]
