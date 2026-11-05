@@ -351,6 +351,7 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
     def worker(b: BrandConfig) -> None:
         blog = lambda m: log(m if m.startswith("[") else f"[{b.slug}] {m.strip()}")
         conn = connect(cfg)
+        t0 = time.monotonic()
         progress.set(b.slug, "starting")
         try:
             with make_fetcher(cfg, conn, run_id, blog) as fx:
@@ -370,6 +371,7 @@ def run_parallel(cfg: Config, brands: list[BrandConfig], run_id: int, stats: Sta
             blog(traceback.format_exc())
         finally:
             conn.close()
+            stats.inc(f"{b.slug}_seconds", int(time.monotonic() - t0))      # for the end-of-run table
             c = stats.counts
             outcome = outcomes.get(b.slug, "stopped")
             summary = (f"{c.get(b.slug + '_products', 0)} read, {c.get(b.slug + '_new_variants', 0)} new, "

@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import audit, calibrate, db, images, pipeline, review, sources, ui
+from . import audit, calibrate, db, images, pipeline, report, review, sources, ui
 from .config import load_config
 from .fetch import Blocked, make_fetcher
 from .resolve import resolve
@@ -31,6 +31,25 @@ class Logger:
             else:
                 print(line, flush=True)
             self.f.write(line + "\n")
+            self.f.flush()
+
+    def file(self, msg: str) -> None:
+        """Log file only (detail that would clutter the screen)."""
+        with self._lock:
+            self.f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
+            self.f.flush()
+
+    def report(self, rep, live: bool) -> None:
+        """The end-of-run table: rich in a terminal, plain text otherwise; always plain in the file."""
+        lines = rep.plain()
+        with self._lock:
+            if live:
+                from rich.console import Console
+                print()
+                rep.rich(Console())
+            else:
+                print("\n".join([""] + lines), flush=True)
+            self.f.write("\n".join([""] + lines + [""]) + "\n")
             self.f.flush()
 
 
@@ -99,14 +118,22 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
     finally:
         db.finish_run(conn, run_id, reason, stats.counts)
     log("resolving...")
-    log(f"resolved: {resolve(conn, _cutoffs(cfg))}")
+    resolved = resolve(conn, _cutoffs(cfg))
+    log.file(f"resolved: {resolved}")
+    audits = {}
     if do_discover and reason != "interrupted":
-        audits = audit.run_audit(cfg, conn, [b.slug for b in brands if outcomes.get(b.slug) == "done"], log)
-        if any(a.warnings for a in audits):
-            log("discovery audit: some sites may have changed; `watchsize audit --brand X --all` lists every link")
-    log(f"stats: {stats.counts}")
-    log(f"run ended: {reason}")
-    log(f"log: {log.path}")
+        done = [b.slug for b in brands if outcomes.get(b.slug) == "done"]
+        audits = {a.slug: a for a in audit.run_audit(cfg, conn, done, log.file)}
+    log.file(f"stats: {stats.counts}")
+    requests = {r["slug"]: r["n"] for r in conn.execute(
+        """SELECT b.slug, count(*) AS n FROM page_fetch f JOIN brand b ON b.id = f.brand_id
+           WHERE f.run_id = %s GROUP BY b.slug""", (run_id,))}
+    if reason == "interrupted":
+        outcomes = {b.slug: outcomes.get(b.slug) or "interrupted" for b in brands}
+    rep = report.RunReport.build(brands, outcomes, stats.counts, requests, audits, resolved,
+                                 do_discover, do_fetch)
+    log.report(rep, ui.use_live(getattr(args, "plain", False)))
+    log(f"run ended: {reason} · log: {log.path}")
     return code
 
 

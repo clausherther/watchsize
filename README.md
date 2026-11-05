@@ -110,13 +110,23 @@ clasp, dial and prices for every page already fetched.
 
 ## After each update
 
-1. **Check how it went:** `watchsize status`. Per brand: references found, how many are men's,
-   pages fetched / pending / skipped / problems; coverage per attribute; how recent runs ended.
-   If a run hit the daily cap (`pending` > 0, outcome `daily_cap`), run `watchsize update` again
-   tomorrow; it continues where it stopped.
-2. **Read the discovery audit** at the end of the run's log (`[brand] audit: ...` lines; `watchsize
-   audit` repeats it offline). A `WARNING` means a site probably changed in a way that makes
-   discovery miss watches. See *Discovery audit* below.
+1. **Read the table at the end of the run.** One row per brand:
+
+   | column | meaning |
+   |---|---|
+   | Result | `done`, `daily cap` (run again tomorrow; it continues where it stopped), `blocked`, `error` |
+   | Time, Requests | how long the brand took, pages requested this run |
+   | Links | product pages discovery found; `(was N)` when that differs from the best of recent runs |
+   | New | watches seen for the first time |
+   | Read / Gone / Unparsed | product pages fetched and stored / no longer there / couldn't be read |
+   | Unlisted | fetched watches the latest discovery no longer lists (a few = discontinued) |
+   | Audit | `OK`, or the number of discovery-audit warnings, listed under the table |
+
+   Below it: problems (blocks, errors), audit warnings, and the men's / not men's counts. The full
+   detail (stats, resolve counts, per-brand audit lines) is in the run's log file, named on the last
+   line. `watchsize status` gives the overall picture: coverage per attribute, pending pages, recent runs.
+2. **Act on audit warnings.** A warning means a site probably changed in a way that makes discovery
+   miss watches (`watchsize audit` repeats the check offline). See *Discovery audit* below.
 3. **Look into problems** (`problems` > 0). `gone` = the page no longer exists; normal, the next
    variant of that reference is used. `error` = a page didn't parse, usually because the site
    changed its layout; the log names the URL. Fix the brand's parser in `src/watchsize/sources/`,
