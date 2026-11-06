@@ -27,6 +27,8 @@
   .pick input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
   .pick .spec { font-size: 12px; color: var(--muted); margin-top: 4px; min-height: 18px; }
   .pick .spec b { color: var(--ink); font-weight: 600; }
+  .pick .spec a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .pick .spec a:hover { color: var(--ink); }
   .warn { color: var(--warn); }
   button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; margin-top: 21px; }
   nav { display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -251,6 +253,12 @@ function spec(w) {
   if (w.ltl) bits.push(`lug-to-lug ${w.ltl}`);
   if (w.t) bits.push(`${w.t} thick`);
   if (w.lw) bits.push(`lugs ${w.lw}`);
+  if (w.price) bits.push(`<b>${(w.cur && w.cur !== "USD" ? w.cur + " " : "$") + Math.round(w.price).toLocaleString()}</b>`);
+  if (w.url) {
+    let host = ""; try { host = new URL(w.url).hostname.replace(/^www\./, ""); } catch (e) {}
+    const u = w.url.replace(/"/g, "&quot;");
+    bits.push(`<a href="${u}" target="_blank" rel="noopener" title="Open this watch on ${host}">${host} ↗</a>`);
+  }
   if (!w.ok) bits.push(`<span class="warn" title="${(w.note || "").replace(/"/g, "&quot;")}">scale doubtful</span>`);
   return bits.join(" · ");
 }

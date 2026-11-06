@@ -115,6 +115,10 @@
   .chip { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: 10px; border: 2px solid; min-width: 0; max-width: 340px; background: var(--panel); }
   .chip .well { width: 40px; height: 40px; flex: none; }
   .chip .nm { min-width: 0; font-size: 12px; } .chip .nm b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip .ext { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .chip .ext b { display: inline; font-size: 12px; color: var(--ink); font-weight: 600; }
+  .chip .ext a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .chip .ext a:hover { color: var(--ink); }
   .chip .chg { font: inherit; font-size: 12px; border: none; background: none; color: var(--muted); cursor: pointer; text-decoration: underline; white-space: nowrap; }
   .swapbtn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 50%; width: 32px; height: 32px; cursor: pointer; flex: none; }
   .hintr { font-size: 12px; color: var(--muted); } .kbd { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
@@ -183,7 +187,12 @@ const st = { q: "", lo: 36, hi: 44, scale: "true", picks: [], shown: 120,
 const size = w => w.d || w.w, sizeOf = w => w.d ? `Ø ${w.d} mm` : `${w.w} × ${w.l} mm`;
 const name = w => w.title.replace(new RegExp("^" + w.brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s+", "i"), "").split(/ watch| - |:/)[0];
 const short = w => { const n = `${w.brand} ${name(w)}`; return n.length > 34 ? n.slice(0, 32) + "…" : n; };
-const money = p => p ? "$" + Math.round(p).toLocaleString() : "";
+const money = (p, cur = "USD") => !p ? "" : (cur && cur !== "USD" ? cur + " " : "$") + Math.round(p).toLocaleString();
+// the brand's own page for the watch: "rolex.com ↗"
+const site = w => { try { return new URL(w.url).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+const extLine = w => [w.price ? `<b>${money(w.price, w.cur)}</b>` : "",
+  w.url ? `<a href="${esc(w.url)}" target="_blank" rel="noopener" title="Open this watch on ${esc(site(w))}">${esc(site(w))} ↗</a>` : ""]
+  .filter(Boolean).join(" · ");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const $ = id => document.getElementById(id);
 
@@ -419,7 +428,7 @@ function grid(list) {
   const cards = list.slice(0, st.shown).map(w => { const i = pickIndex(w); return `<div class="card${selCls(w)}" data-v="${esc(w.v)}">
     ${well(w, 180, 200, badge(w) + `<button class="addbtn${i < 0 ? "" : i ? " pb" : " pa"}">${i < 0 ? "+ Compare" : (i ? "B" : "A") + " ✓"}</button>`)}
     <div class="t" title="${esc(w.brand)} ${esc(w.title)} · ${esc(w.v)}">${esc(w.brand)} ${esc(name(w))}</div>
-    <div class="m">${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}${w.price ? " · " + money(w.price) : ""}${w.ok ? "" :
+    <div class="m">${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}${w.price ? " · " + money(w.price, w.cur) : ""}${w.ok ? "" :
       ` · <span class="warn" title="${esc(w.note || "")}">scale ≈</span>`}</div></div>`; }).join("");
   return `<div class="grid">${cards}</div>` + (list.length > st.shown ? `<button class="more">Show more (${(list.length - st.shown).toLocaleString()} left)</button>` : "");
 }
@@ -446,7 +455,8 @@ function showCompare() {
   const n = matches().length, [a, b] = st.picks;
   $("backsub").textContent = `${n.toLocaleString()} watches${st.q ? ` · “${st.q}”` : ""} · ${st.lo}–${st.hi} mm`;
   const chip = (w, i) => `<div class="chip" style="border-color:var(--${i ? "b" : "a"})">${well(w, 40, 40)}
-      <div class="nm"><b>${esc(w.brand)} ${esc(name(w))}</b>${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}</div>
+      <div class="nm"><b>${esc(w.brand)} ${esc(name(w))}</b>${sizeOf(w)}${w.t ? " · " + w.t + " thick" : ""}
+        ${extLine(w) ? `<div class="ext">${extLine(w)}</div>` : ""}</div>
       <button class="chg" data-chg="${i}" title="Pick a different watch from the gallery">Change</button></div>`;
   $("pair").innerHTML = chip(a, 0) + `<button class="swapbtn" id="cswap" title="Swap A and B">⇄</button>` + chip(b, 1);
   document.querySelectorAll("#pair [data-chg]").forEach(x => x.onclick = () => changePick(+x.dataset.chg));

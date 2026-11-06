@@ -484,10 +484,12 @@ def test_calibrate_and_compare_page(env, tmp_path):
         w = data[0]
         assert w["d"] == 41 and w["ok"] and abs(w["ppm"] - 4.0) < 0.06 and w["img"] == "/images/rolex/126300-0001.png"
         assert w["thumb"].startswith("/thumbs/rolex/126300-0001.webp?v=") and w["types"] == []
+        # price and the brand's page, for the comparison chips
+        assert w["price"] == 8950 and w["cur"] == "USD" and w["url"] == "https://www.rolex.com/en-us/watches/datejust/m126300-0001"
         assert urllib.request.urlopen(base + w["img"]).read()[:4] == b"\x89PNG"
         r = urllib.request.urlopen(base + w["thumb"])
         assert r.headers["Content-Type"] == "image/webp" and r.read()[8:12] == b"WEBP"
-        assert b"<title>Watches</title>" in urllib.request.urlopen(base + "/").read()          # the gallery
+        assert b"<title>Watch Sizes</title>" in urllib.request.urlopen(base + "/").read()          # the gallery
         assert b"Watch size compare" in urllib.request.urlopen(base + "/compare").read()
         for bad in ("/images/../watchsize.toml", "/images/%2e%2e/%2e%2e/etc/passwd", "/thumbs/../watchsize.toml", "/nope"):
             with pytest.raises(urllib.error.HTTPError):
