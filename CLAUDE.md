@@ -1,8 +1,8 @@
 # watchsize: notes for Claude
 
 Standalone project: a database of wristwatch specs read from the brands' official websites.
-It is self-contained; don't pull in context from other projects. README.md
-covers usage, the schema, and the reasons behind each brand's setup. Read it first.
+It is self-contained; don't pull in context from other projects. README.md (short) and
+docs/details.md (usage, the schema, and the reasons behind each brand's setup). Read both first.
 
 ## Environment
 - Python: the pyenv-virtualenv env `watchsize` (activated by `.python-version`). There is no `.venv`.
