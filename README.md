@@ -14,6 +14,12 @@ Wristwatch specifications, read from the brands' **official websites**, at two l
   and `watchsize images` downloads each variant's main **front shot** (about 1200 px). The images
   are the brands' copyrighted material: for personal use only.
 
+![Rolex Submariner (41 mm) and Tudor Black Bay 58 (39 mm) at true scale, split along the symmetry axis](docs/screenshots/compare-split.jpg)
+
+`watchsize compare`: two watches at true scale, here a Rolex Submariner (41 mm) joined to a Tudor
+Black Bay 58 (39 mm) along the symmetry axis. More in *Comparing sizes*.
+<sub>Product photos © Rolex, Tudor and Patek Philippe, from their websites; shown at reduced size to illustrate the comparison.</sub>
+
 Every model is fetched, men's and women's. Each reference is then **labelled** men's or not
 (`is_mens`); the `mens_*` views and exports filter on that label, and `reference_spec` /
 `variant_spec` (or `--all`) have everything.
@@ -307,6 +313,13 @@ true scale:
   B up or down in 0.1 mm steps. The nudge is remembered for that watch, in the browser.
 * **Side by side**: case centres on one line, over a 5 mm grid, with the diameters marked.
 * **Outline**: one watch as the photo, the other as a traced outline over it.
+
+| Side by side | Outline |
+|---|---|
+| ![Patek Philippe Nautilus 5811/1G and Rolex Datejust 41 side by side at true scale](docs/screenshots/compare-side-by-side.jpg) | ![Patek Philippe Aquanaut 5167A photo with the Rolex Explorer 40 traced over it](docs/screenshots/compare-outline.jpg) |
+| Patek Philippe Nautilus 5811/1G and Rolex Datejust 41, both 41 mm | Patek Philippe Aquanaut 5167A, with the Rolex Explorer 40's outline traced over it |
+
+<sub>Product photos © Rolex, Tudor and Patek Philippe, from their websites; shown at reduced size to illustrate the comparison.</sub>
 
 On its own, `/compare` keeps the pair in the URL (`/compare#v=split&a=124060-0001&b=79000N-0001`).
 At the top, a case-size range and brand buttons narrow the watches the pickers offer;
