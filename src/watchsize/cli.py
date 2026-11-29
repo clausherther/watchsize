@@ -48,7 +48,7 @@ class Logger:
                 print()
                 rep.rich(Console())
             else:
-                print("\n".join([""] + lines), flush=True)
+                print("\n".join([""] + rep.plain(report.SCREEN_LIMIT)), flush=True)
             self.f.write("\n".join([""] + lines + [""]) + "\n")
             self.f.flush()
 
@@ -130,8 +130,10 @@ def _network_run(cfg, conn, name: str, args, do_discover: bool, do_fetch: bool) 
            WHERE f.run_id = %s GROUP BY b.slug""", (run_id,))}
     if reason == "interrupted":
         outcomes = {b.slug: outcomes.get(b.slug) or "interrupted" for b in brands}
+    started = conn.execute("SELECT started_at FROM scrape_run WHERE id = %s", (run_id,)).fetchone()["started_at"]
+    models = report.new_models(conn, started, [b.slug for b in brands]) if do_discover else []
     rep = report.RunReport.build(brands, outcomes, stats.counts, requests, audits, resolved,
-                                 do_discover, do_fetch)
+                                 do_discover, do_fetch, models)
     log.report(rep, ui.use_live(getattr(args, "plain", False)))
     log(f"run ended: {reason} · log: {log.path}")
     return code
@@ -218,6 +220,39 @@ def cmd_audit(cfg, conn, args):
 def cmd_update(cfg, conn, args):
     """Everything a scheduled run needs: discover new watches, fetch them, resolve."""
     return _network_run(cfg, conn, "update", args, do_discover=True, do_fetch=True)
+
+
+def cmd_new(cfg, conn, args):
+    """Models discovery found for the first time: by default in the latest update (or discover)."""
+    import datetime as dt
+    slugs = [args.brand] if args.brand else None
+    if args.days is not None:
+        since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=args.days)
+        what = f"in the last {args.days:g} day{'s' * (args.days != 1)}"
+    elif args.since:
+        since = dt.datetime.fromisoformat(args.since).astimezone()
+        what = f"since {since:%a %b %-d, %Y}"
+    else:
+        run = conn.execute(
+            """SELECT id, command, started_at FROM scrape_run WHERE command IN ('update', 'discover')
+               ORDER BY started_at DESC LIMIT 1""").fetchone()
+        if not run:
+            print("No update has run yet.")
+            return 0
+        since = run["started_at"]
+        what = f"in the latest {run['command']} (run {run['id']}, {since.astimezone():%a %b %-d %H:%M})"
+    rep = report.RunReport.build([], {}, {}, {}, {}, None, True, False,
+                                 report.new_models(conn, since, slugs, args.mens))
+    scope = (f"{cfg.brand(args.brand).name} " if args.brand else "") + ("men's " if args.mens else "")
+    if not rep.added and not rep.extended:
+        print(f"No new {scope}models {what}." + ("" if args.days or args.since else
+              " `watchsize new --days 30` looks further back."))
+        return 0
+    print(f"New {scope}watches {what}:")
+    for line in rep._notes():
+        print(line)
+    print("\n`watchsize show <ref>` has everything about one model.")
+    return 0
 
 
 def cmd_reparse(cfg, conn, args):
@@ -449,6 +484,10 @@ def main(argv=None) -> int:
     sp.add_argument("--limit", type=int, help="max product pages per brand this run")
     sp.add_argument("--sequential", action="store_true", help="one brand after another instead of in parallel")
     sp.add_argument("--plain", action="store_true", help="plain log lines instead of live progress bars")
+    sp = add("new", cmd_new, "models found for the first time: by default in the latest update")
+    sp.add_argument("--days", type=float, help="everything first seen in the last N days instead")
+    sp.add_argument("--since", help="everything first seen since this date (YYYY-MM-DD) instead")
+    sp.add_argument("--mens", action="store_true", help="men's models only")
     add("reparse", cmd_reparse, "re-run parsers over cached pages (no network), then resolve")
     sp = add("images", cmd_images, "download each variant's main front shot (links come from fetched pages)")
     sp.add_argument("--limit", type=int, help="max images per brand this run")

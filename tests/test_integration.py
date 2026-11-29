@@ -529,3 +529,59 @@ def test_watch_types(env):
     assert conn.execute("SELECT types FROM reference_spec WHERE ref = '210.30.42.20'").fetchone()["types"] == ["dive"]
     with pytest.raises(SystemExit):
         review.set_types(conn, rid("126300"), ["field"], None)
+
+
+def test_new_models_list_and_new_command(env, capsys):
+    """The end-of-update lists and `watchsize new`: new models vs new variants of known models."""
+    import argparse
+    import datetime as dt
+
+    from watchsize import cli, report
+    from watchsize.sources import ProductLink
+
+    cfg, conn = env
+    run(cfg, conn)
+    # pretend everything so far was found ten days ago
+    for t in ("reference", "variant"):
+        conn.execute(f"UPDATE {t} SET first_seen = first_seen - interval '10 days'")
+    since = conn.execute("SELECT now() AS t").fetchone()["t"]
+    conn.commit()
+    rolex = pipeline.brand_id(conn, "rolex")
+    b = next(x for x in cfg.brands if x.slug == "rolex")
+    # a new model, and a new dial for the known 126300
+    pipeline.upsert_link(conn, rolex, ProductLink("https://www.rolex.com/en-us/watches/gmt-master-ii/m126720vtnr-0001",
+                                                  "126720VTNR-0001", "126720VTNR", "gmt-master-ii"), b)
+    pipeline.upsert_link(conn, rolex, ProductLink("https://www.rolex.com/en-us/watches/datejust/m126300-0099",
+                                                  "126300-0099", "126300", "datejust"), b)
+    conn.commit()
+
+    models = report.new_models(conn, since)
+    assert [(m["ref"], m["new_model"], m["variants"]) for m in models] == [
+        ("126300", False, ["126300-0099"]), ("126720VTNR", True, ["126720VTNR-0001"])]
+    assert report.new_models(conn, since, ["omega"]) == []
+    assert report.new_models(conn, since - dt.timedelta(days=11), ["rolex"])        # further back: everything
+
+    rep = report.RunReport.build([], {}, {}, {}, {}, None, True, False, models)
+    text = "\n".join(rep.plain())
+    assert "New models (1):\n  • Rolex Gmt Master Ii (not fetched yet) · 126720VTNR" in text
+    assert "New variants of existing models (1):" in text
+    assert "• Rolex Datejust 41 watch: Oystersteel · 126300 · 41 mm" in text and "+1 variant: 126300-0099" in text
+    many = report.RunReport(added=[f"• w{i}" for i in range(45)])
+    assert "  … and 5 more (all of them are in the log file)" in many.plain(report.SCREEN_LIMIT)
+    assert "  • w44" in many.plain()                                              # the log file gets them all
+
+    # `watchsize new`: the latest update by default, or --days / --since; --brand; --mens
+    conn.execute("INSERT INTO scrape_run (command, started_at) VALUES ('update', %s)", (since,))
+    conn.commit()
+    ns = lambda **kw: argparse.Namespace(**{"brand": None, "days": None, "since": None, "mens": False, **kw})
+    cli.cmd_new(cfg, conn, ns())
+    out = capsys.readouterr().out
+    assert out.startswith("New watches in the latest update (run ") and "126720VTNR" in out and "126300-0099" in out
+    cli.cmd_new(cfg, conn, ns(brand="omega"))
+    assert capsys.readouterr().out.startswith("No new Omega models in the latest update")
+    cli.cmd_new(cfg, conn, ns(days=30, mens=True))
+    out = capsys.readouterr().out
+    assert "New men's watches in the last 30 days" in out and "126300" in out
+    assert "126720VTNR" not in out                    # not fetched yet, so not known to be men's
+    cli.cmd_new(cfg, conn, ns(since=(dt.date.today() - dt.timedelta(days=30)).isoformat()))
+    assert "New watches since " in capsys.readouterr().out

@@ -122,7 +122,10 @@ clasp, dial and prices for every page already fetched.
    | Unlisted | fetched watches the latest discovery no longer lists (a few = discontinued) |
    | Audit | `OK`, or the number of discovery-audit warnings, listed under the table |
 
-   Below it: problems (blocks, errors), audit warnings, and the men's / not men's counts. The full
+   Below it: the **models found for the first time** in this run (one bullet per model, with size
+   and lowest US price; then existing models that gained a new dial / bracelet / metal), problems
+   (blocks, errors), audit warnings, and the men's / not men's counts. On screen each list stops
+   at 40 bullets; `watchsize new` shows them all again later. The full
    detail (stats, resolve counts, per-brand audit lines) is in the run's log file, named on the last
    line. `watchsize status` gives the overall picture: coverage per attribute, pending pages, recent runs.
 2. **Act on audit warnings.** A warning means a site probably changed in a way that makes discovery
@@ -361,6 +364,7 @@ the source's product pattern (and add the URL to its sitemap fixture); if not, a
 | `watchsize update` | discover new watches, fetch them, resolve. What the scheduled job runs |
 | `watchsize audit` | did a site change so that discovery misses watches? (offline; `--all` lists the links) |
 | `watchsize status` | references, pages fetched/pending/skipped, coverage per attribute, recent runs |
+| `watchsize new` | models found for the first time in the latest update; `--days 30` or `--since 2026-11-01` to look further back, `--mens`, `--brand rolex` |
 | `watchsize show 126300` | everything for one reference |
 | `watchsize review` | walk through men's references with missing values and type them in (e.g. Rolex thickness); `--attributes thickness_mm,lug_width_mm` to focus |
 | `watchsize review --mode conflicts` | settle values where variant pages disagree |
