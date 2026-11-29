@@ -43,6 +43,7 @@ def new_models(conn, since, slugs: list[str] | None = None, mens_only: bool = Fa
                   (SELECT count(*) FROM variant x WHERE x.reference_id = r.id) AS n_variants
            FROM (SELECT %(since)s::timestamptz AS started_at) run
            JOIN variant v ON v.first_seen >= run.started_at
+                         AND v.status NOT IN ('gone', 'error')      -- retired pages aren't new watches
            JOIN reference r ON r.id = v.reference_id
            JOIN brand b ON b.id = r.brand_id
            LEFT JOIN reference_spec rs ON rs.reference_id = r.id

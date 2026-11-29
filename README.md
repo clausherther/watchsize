@@ -27,7 +27,7 @@ Stored in the `watchsize` schema of the `projects` Postgres database.
 | Tudor | tudorwatch.com (sitemap + collection pages) | diameter, thickness, lug width | diameter ≥ 36 mm |
 | Longines | longines.com (sitemap) | diameter, thickness, lug-to-lug, lug width, weight | Longines' label if set, else ≥ 36 mm |
 | Jaeger-LeCoultre | jaeger-lecoultre.com (US sitemap, includes discontinued) | diameter or width × length (Reverso: length = lug-to-lug), thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
-| Breitling | breitling.com (US sitemap) | diameter, thickness, lug width | ≥ 36 mm |
+| Breitling | breitling.com (US sitemap, plus the "Related Products" codes on each watch page: the sitemap leaves out watches that are out of stock or on pre-order) | diameter, thickness, lug width | ≥ 36 mm |
 | Cartier | cartier.com (UK sitemap; no US one) | diameter or width × length, thickness | ≥ 36 mm, or length ≥ 33 mm for rectangular |
 | Grand Seiko | grand-seiko.com (US sitemap) | diameter, thickness, lug-to-lug, lug width (band width), weight | ≥ 36 mm |
 | IWC | iwc.com (US sitemap, includes past collections) | diameter, thickness (height), lug width (strap width) | ≥ 36 mm |

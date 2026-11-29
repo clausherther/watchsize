@@ -585,3 +585,35 @@ def test_new_models_list_and_new_command(env, capsys):
     assert "126720VTNR" not in out                    # not fetched yet, so not known to be men's
     cli.cmd_new(cfg, conn, ns(since=(dt.date.today() - dt.timedelta(days=30)).isoformat()))
     assert "New watches since " in capsys.readouterr().out
+
+
+def test_related_links_and_redirected_pages(env):
+    """Links found on product pages only add watches; a redirect's real address replaces the made-up one."""
+    from types import SimpleNamespace as NS
+
+    from watchsize.sources import ProductLink
+
+    cfg, conn = env
+    run(cfg, conn)
+    b = next(x for x in cfg.brands if x.slug == "rolex")
+    rid = pipeline.brand_id(conn, "rolex")
+    known = conn.execute("SELECT url, last_seen FROM variant WHERE variant_ref = '126300-0001'").fetchone()
+    # a related link for a known watch changes nothing (not its address, not when it was last listed)
+    fake = ProductLink("https://www.rolex.com/en-us/watches/x/m126300-0001", "126300-0001", "126300", "x")
+    assert pipeline.upsert_link(conn, rid, fake, b, related=True) is False
+    assert conn.execute("SELECT url, last_seen FROM variant WHERE variant_ref = '126300-0001'").fetchone() == known
+    # an unknown one is queued, under a guessed collection
+    guess = ProductLink("https://www.rolex.com/en-us/watches/datejust/m126720vtnr-0001", "126720VTNR-0001", "126720VTNR", "datejust")
+    assert pipeline.upsert_link(conn, rid, guess, b, related=True) is True
+    v = conn.execute("SELECT * FROM variant WHERE variant_ref = '126720VTNR-0001'").fetchone()
+    assert v["status"] == "new"
+    # fetching it lands on the real page: its address and collection are kept
+    real = "https://www.rolex.com/en-us/watches/gmt-master-ii/m126720vtnr-0001"
+    src = NS(link_for=lambda u: ProductLink(real, "126720VTNR-0001", "126720VTNR", "gmt-master-ii") if u.startswith(real) else None)
+    assert pipeline._settle_url(conn, src, v, real + "?from=related") == real
+    v2 = conn.execute("SELECT v.url, v.family, r.family AS ref_family FROM variant v JOIN reference r ON r.id = v.reference_id "
+                      "WHERE v.variant_ref = '126720VTNR-0001'").fetchone()
+    assert (v2["url"], v2["family"], v2["ref_family"]) == (real, "gmt-master-ii", "gmt-master-ii")
+    # no redirect, or a redirect to some other watch: nothing changes
+    assert pipeline._settle_url(conn, src, {**v, "url": real}, real) == real
+    assert pipeline._settle_url(conn, NS(link_for=lambda u: None), v, "https://www.rolex.com/en-us/") == v["url"]

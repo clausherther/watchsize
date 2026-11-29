@@ -1,7 +1,12 @@
 """breitling.com
 
-Discovery: /us-en/sitemap.xml lists every watch page,
+Discovery: /us-en/sitemap.xml lists the watch pages,
   https://www.breitling.com/us-en/watches/<collection>/<model>/<reference>/
+but not all of them: in Nov 2026 it had 2 of the 9 Navitimer B02 41 variants (AB0230211B1X1, the
+brown-strap one, was missing). Every product page names its "Related Products" by code only, so those
+codes become links too: the same collection and model path with the other code. Breitling answers any
+/us-en/watches/<x>/<y>/<code>/ with a 308 to the watch's real page, and the pipeline then keeps the
+real address (and collection) it landed on.
 Reference AB0137211B1P1: the last four characters are dial (B1) and strap/bracelet (P1), so
 the case-level reference is AB0137211 (material, model, version).
 
@@ -37,11 +42,28 @@ class Breitling(Source):
         return [BASE + "/us-en/sitemap.xml"]
 
     def link_for(self, url):
-        m = _PRODUCT.match(url)
+        m = _PRODUCT.match(url.split("?")[0].split("#")[0])      # redirects add ?lang=...&sku=...
         if not m:
             return None
         ref = m.group(3)
+        url = f"{BASE}/us-en/watches/{m.group(1)}/{m.group(2)}/{ref}/"
         return ProductLink(url=url, variant_ref=ref, case_ref=ref[:-4], family=m.group(1))
+
+    def related(self, link: ProductLink, html: str) -> list[ProductLink]:
+        """The page's "Related Products" codes (page data, else the rendered list), as links."""
+        codes: list[str] = []
+        m = re.search(r'"relatedProducts":\{.*?"values":\[(.*?)\]', html, re.S)
+        if m:
+            codes = re.findall(r'"name":"([A-Z0-9]{9,16})"', m.group(1))
+        if not codes:
+            m = re.search(r"<h2>\s*Related Products\s*</h2>\s*<ul>(.*?)</ul>", html, re.S | re.I)
+            codes = re.findall(r"<li>\s*([A-Z0-9]{9,16})\s*</li>", m.group(1)) if m else []
+        base = link.url.rsplit("/", 2)[0]                     # .../watches/<collection>/<model>
+        out = []
+        for code in dict.fromkeys(codes):
+            if code != link.variant_ref and (rel := self.link_for(f"{base}/{code}/")):
+                out.append(rel)
+        return out
 
     def parse_listing(self, url, body):
         out = Listing()
@@ -117,7 +139,8 @@ class Breitling(Source):
                     if isinstance(o, dict) and o.get("price") and o.get("priceCurrency") == "USD":
                         price = (float(o["price"]), "USD")
         return Product(variant_ref=link.variant_ref, case_ref=link.case_ref, title=title,
-                       family=link.family, gender=None, specs=specs, variant_specs=vspecs, price=price)
+                       family=link.family, gender=None, specs=specs, variant_specs=vspecs, price=price,
+                       related=self.related(link, html))
 
     def parse_images(self, url, html):
         link = self.link_for(url)

@@ -89,8 +89,27 @@ def brand_id(conn, slug: str) -> int:
 
 # ====================================================================== storage
 
-def upsert_link(conn, b_id: int, link: ProductLink, b: BrandConfig) -> bool:
-    """Record a product page found during discovery. Returns True if it is new."""
+def upsert_link(conn, b_id: int, link: ProductLink, b: BrandConfig, related: bool = False) -> bool:
+    """Record a product page found during discovery. Returns True if it is new.
+    related=True: a link found on another product page rather than in the brand's listings. It only
+    adds watches discovery doesn't know; it never changes a known one's address or "last listed"
+    time (those belong to discovery and the discovery audit)."""
+    if related:
+        if conn.execute("SELECT 1 FROM variant WHERE brand_id = %s AND variant_ref = %s",
+                        (b_id, link.variant_ref)).fetchone():
+            return False
+        ref_id = conn.execute(
+            """INSERT INTO reference (brand_id, ref, family) VALUES (%s, %s, %s)
+               ON CONFLICT (brand_id, ref) DO UPDATE SET family = COALESCE(reference.family, EXCLUDED.family)
+               RETURNING id""",
+            (b_id, link.case_ref, link.family),
+        ).fetchone()["id"]
+        return conn.execute(
+            """INSERT INTO variant (brand_id, reference_id, variant_ref, url, family, status)
+               VALUES (%s, %s, %s, %s, %s, 'new') ON CONFLICT (brand_id, variant_ref) DO NOTHING
+               RETURNING id""",
+            (b_id, ref_id, link.variant_ref, link.url, link.family),
+        ).fetchone() is not None
     ref_id = conn.execute(
         """INSERT INTO reference (brand_id, ref, family) VALUES (%s, %s, %s)
            ON CONFLICT (brand_id, ref) DO UPDATE
@@ -289,6 +308,23 @@ def fetch_products(cfg: Config, conn, fx: Fetcher, b: BrandConfig, stats: Stats,
         log(f"[{b.slug}] nothing new to fetch")
 
 
+def _settle_url(conn, src, v, final_url: str | None) -> str:
+    """When the site redirected a variant to its real page (a link made from a related-product code
+    lands there), keep that address and its collection. Returns the URL to parse the page with."""
+    if not final_url or final_url == v["url"]:
+        return v["url"]
+    lk = src.link_for(final_url)
+    if lk is None or lk.variant_ref != v["variant_ref"] or lk.url == v["url"]:
+        return v["url"]
+    conn.execute("UPDATE variant SET url = %s, family = coalesce(%s, family) WHERE id = %s", (lk.url, lk.family, v["id"]))
+    if lk.family:
+        conn.execute(
+            """UPDATE reference SET family = %s WHERE id = %s
+               AND NOT EXISTS (SELECT 1 FROM variant x WHERE x.reference_id = %s AND x.id <> %s AND x.status = 'fetched')""",
+            (lk.family, v["reference_id"], v["reference_id"], v["id"]))
+    return lk.url
+
+
 def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
     page = fx.get(v["url"], "product")
     if page is None:
@@ -297,17 +333,18 @@ def _fetch_one(conn, fx, src, b, b_id, v, stats, log) -> None:
         conn.execute("UPDATE variant SET status='gone', last_fetch_id=%s WHERE id=%s", (page.fetch_id, v["id"]))
         stats.inc(f"{b.slug}_gone")
     else:
-        p = src.parse_product(v["url"], page.html)
+        url = _settle_url(conn, src, v, page.final_url)
+        p = src.parse_product(url, page.html)
         if p is None:
             conn.execute("UPDATE variant SET status='error', last_fetch_id=%s WHERE id=%s", (page.fetch_id, v["id"]))
-            log(f"[{b.slug}] could not parse {v['url']}")
+            log(f"[{b.slug}] could not parse {url}")
             stats.inc(f"{b.slug}_parse_errors")
         else:
             store_product(conn, b_id, v["id"], page.fetch_id, p)
-            store_images(conn, v["id"], page.fetch_id, src.parse_images(v["url"], page.html))
+            store_images(conn, v["id"], page.fetch_id, src.parse_images(url, page.html))
             stats.inc(f"{b.slug}_products")
             for link in p.related:
-                stats.inc(f"{b.slug}_new_variants", upsert_link(conn, b_id, link, b))
+                stats.inc(f"{b.slug}_new_variants", upsert_link(conn, b_id, link, b, related=True))
     conn.commit()
 
 
@@ -422,4 +459,6 @@ def reparse(cfg: Config, conn, b: BrandConfig, stats: Stats) -> None:
         store_product(conn, b_id, r["id"], r["fetch_id"], p)
         stats.inc(f"{b.slug}_images", store_images(conn, r["id"], r["fetch_id"], src.parse_images(r["url"], html)))
         stats.inc(f"{b.slug}_reparsed")
+        for link in p.related:                  # watches the brand's listings leave out: queue them
+            stats.inc(f"{b.slug}_new_variants", upsert_link(conn, b_id, link, b, related=True))
     conn.commit()

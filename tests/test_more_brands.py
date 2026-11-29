@@ -157,3 +157,25 @@ def test_patek_sitemap_index_and_language_sitemap():
         ("5811/1G-001", "https://www.patek.com/collection/nautilus/5811-1g-001"),
         ("7041R-001", "https://www.patek.com/collection/gondolo/7041r-001"),
     ]
+
+
+def test_breitling_related_products_become_links():
+    """Breitling's sitemap leaves some watches out (Nov 2026: AB0230211B1X1, a new Navitimer B02 41);
+    product pages name their related products by code, in the page data and as a list."""
+    br = SOURCES["breitling"]
+    page = (FX / "breitling_AB0137211B1P1.html").read_text()
+    data = ('"relatedProducts":{"attribute":{"slug":"com-related-products","unit":null},"values":['
+            '{"name":"AB0230211B1X1","slug":"ab0230211b1x1"},{"name":"AB0137211B1P1","slug":"ab0137211b1p1"},'
+            '{"name":"LB0240211C1P1","slug":"lb0240211c1p1"}]}')
+    url = "https://www.breitling.com/us-en/watches/navitimer/b01-chronograph-46/AB0137211B1P1/"
+    p = br.parse_product(url, page.replace("</body>", f"<script>{data}</script></body>"))
+    assert [(l.variant_ref, l.case_ref, l.url) for l in p.related] == [
+        ("AB0230211B1X1", "AB0230211", "https://www.breitling.com/us-en/watches/navitimer/b01-chronograph-46/AB0230211B1X1/"),
+        ("LB0240211C1P1", "LB0240211", "https://www.breitling.com/us-en/watches/navitimer/b01-chronograph-46/LB0240211C1P1/")]
+    # no page data: the rendered list
+    html = page.replace("</body>", "<h2>Related Products</h2><ul><li>AB0230211B1X1</li><li>AB0230211B1A1</li></ul></body>")
+    assert [l.variant_ref for l in br.parse_product(url, html).related] == ["AB0230211B1X1", "AB0230211B1A1"]
+    # Breitling redirects such a link to the real page, with a query string: it maps back to a clean link
+    l = br.link_for("https://www.breitling.com/us-en/watches/navitimer/navitimer-b02-chronograph-41/AB0230211B1X1/"
+                    "?lang=us-en&collection=navitimer&model=x&sku=AB0230211B1X1")
+    assert l.url == "https://www.breitling.com/us-en/watches/navitimer/navitimer-b02-chronograph-41/AB0230211B1X1/"
