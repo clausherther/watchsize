@@ -314,6 +314,10 @@ true scale:
 * **Side by side**: case centres on one line, over a 5 mm grid, with the diameters marked.
 * **Outline**: one watch as the photo, the other as a traced outline over it.
 
+![Split view: Rolex Submariner (41 mm) and Tudor Black Bay 58 (39 mm) at true scale, joined along the symmetry axis](docs/screenshots/compare-split.jpg)
+
+Split: the Rolex Submariner's left half (41 mm) joined to the Tudor Black Bay 58's right half (39 mm).
+
 | Side by side | Outline |
 |---|---|
 | ![Patek Philippe Nautilus 5811/1G and Rolex Datejust 41 side by side at true scale](docs/screenshots/compare-side-by-side.jpg) | ![Patek Philippe Aquanaut 5167A photo with the Rolex Explorer 40 traced over it](docs/screenshots/compare-outline.jpg) |
