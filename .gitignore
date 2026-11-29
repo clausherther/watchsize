@@ -4,3 +4,8 @@ __pycache__/
 .pytest_cache/
 data/
 logs/
+
+# local only
+.claude/
+mockups/
+.DS_Store

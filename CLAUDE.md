@@ -1,7 +1,7 @@
 # watchsize: notes for Claude
 
 Standalone project: a database of wristwatch specs read from the brands' official websites.
-It is **not** related to Caliper; don't pull in context from other projects. README.md
+It is self-contained; don't pull in context from other projects. README.md
 covers usage, the schema, and the reasons behind each brand's setup. Read it first.
 
 ## Environment
